@@ -1,12 +1,13 @@
 # Azure Deployment Plan
 
-Status: Approved (lab5 extension; original core remains deployed)
+Status: Deployed
 Generated: 2026-11-29
 
 ## 1. Goal
 
-Run the existing labautomation/deploy-lab.ps1 once for one lab environment.
-No infrastructure or lab source changes.
+The original one-environment deployment is complete. Extend the same
+labautomation/deploy-lab.ps1 and foundry-core.bicep with the approved lab5
+addition in section 11, preserving the deployed core and existing participant data.
 
 ## 2. Approved Azure Context
 
@@ -102,6 +103,87 @@ The real deployment uses deploy-lab.ps1, not the wrapper.
 Existing nonblocking Bicep warnings: safe-access suggestions, Storage public-cloud
 hostname, and missing local Search 2026-11-01 schema; live ARM validation passed.
 
+### Integrated Lab5 Validation
+
+| Check | Command/result |
+|-------|----------------|
+| Syntax/build | Parser.ParseFile on all provisioning PowerShell; az bicep build of the single updated foundry-core.bicep: pass |
+| Functional tests | 89 core provisioning tests, 4 lab5 tests, 5 Function unit tests and 22 content-pack tests: pass; the two corrected assertion expectations were rerun successfully |
+| Azure validation | azure-validate validate-deployment.ps1 -Scope group -ResourceGroup foundry-labxxx -Template labautomation/foundry-core.bicep -Parameters session lab5.parameters.json -Subscription fd9f3c28-a817-4100-82dc-936e7ee53352: OVERALL PASS |
+| Safe incremental what-if | FullResourcePayloads JSON: 20 Create, 26 Modify, 8 NoChange, 1 Ignore, **0 resource Delete** |
+| Preservation | Existing Storage/Search/model SKUs and four model definitions remain unchanged; all creates are approved lab5 components/roles |
+| Policy | Authenticated Az REST policyAssignments atScope: nine inherited/current assignments reviewed; provider validation passes |
+| Roles | Static Function host/Table/telemetry, lab5 project Foundry/Search/telemetry, Search embedding/planning and provisioner scopes verified |
+| Runtimes | Existing Python 3.12.12 clock and Python 3.13 Function; no Node application or container build |
+| Copilot tooling | azd Foundry extensions, auth, skill create/show/download contracts and managed-harness environment checks pass |
+
+The shared validation script's text summary counts property-level +/- lines too,
+so its reported Delete count is not a resource-deletion count. The independent
+JSON preview verifies zero resource deletions. Existing-resource Modify entries
+include read-only/default fields omitted by ARM, unresolved identity/endpoint
+references, probe array ordering and existing connection normalization. These
+do not introduce new declared core settings; live preservation is checked after
+deployment. Validation artifacts remain in the session workspace, not the
+participant pack.
+
+Amendment/recovery revalidated on 2026-11-29: all six updated lab5 tests pass
+(MCP-only seed verification and Entra remote-build success/failure included),
+alongside the two targeted integrated hook/template assertions. Provisioning
+syntax passes. The shared validate-deployment script again reports OVERALL PASS;
+resource-ID JSON what-if shows 54 Deploy, 1 Ignore and zero resource Deletes.
+The applying policies and unchanged template roles remain verified. A live
+Entra-authenticated SCM GET returns HTTP 200 while basic publishing authentication
+stays disabled. Live checks verify all 22 required scope/principal/role tuples,
+100000 original indexed tickets, four unchanged model deployments and absence
+of the user-approved deleted calls Search index.
+
+Recovery hook correction validated on 2026-11-29: moved lab5 provisioning out
+of the evaluation-output validation loop so it executes exactly once per hook.
+The new full-hook regression, default-on guard and legacy core smoke all pass
+(3 targeted tests; 90 core tests discovered). Bicep compilation, Azure provider
+validation and what-if again pass; no infrastructure or role definitions changed.
+The Entra Function remote build completed successfully (SCM status 4), but seed,
+MCP and agent provisioning still require the corrected hook to finish.
+
+Skill backing-blob recovery validated on 2026-11-29: the updated architecture
+regression passes, including the exact shared Storage scope and lab5 project
+identity for Blob Data Contributor. Azure compilation/provider validation pass.
+FullResourcePayloads JSON what-if: 1 Create (only that Storage-scoped role),
+43 Modify, 11 NoChange, 1 Ignore and 0 resource Delete. The role's principal is
+the existing lab5 project identity reference; no new identity or Storage account
+is introduced. The approved failed diagnostic triage record is now removed.
+
+All three skill versions now publish and download byte-identically after the
+Storage role correction. Copilot packaging then reported the disabled local
+azd preview feature agents.managed_harness. The helper enables only the process
+environment flag AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS during Copilot deployment
+and restores it on success or failure; it never writes global azd configuration.
+All eight lab5 tests pass, including successful activation and failure cleanup.
+The validated infrastructure is unchanged; resume only the hook's data-plane
+phase using its successful ARM outputs.
+
+### Date-Time, Toolbox and PII Guardrail Validation (2026-11-29)
+
+Core validate-deployment.ps1 for foundry-labxxx with the session
+toolbox.parameters.json and explicit subscription: OVERALL PASS.
+The corrected native PII filter names use catalog properties.name (for example
+Name Protection), not catalog resource IDs (NameProtection). A non-deploying
+ARM validation confirmed the contract, then full provider validation passed.
+
+Resource-level FullResourcePayloads what-if with --no-pretty-print:
+2 Create (only lab5/bootcamp-date-time and customer-support-guardrail),
+44 Modify, 11 NoChange, 1 Ignore, 0 resource Delete. Existing model deployments,
+Storage, Search and Function settings are unchanged; Function package tags are
+copied from the live resource. Nine applicable policy assignments were checked.
+
+Twenty local lab5 tests passed for the toolbox update, followed by 14 focused
+guardrail/toolbox/core regression cases and three corrected-name fail-closed
+checks. Static RBAC review confirms the existing 23 scoped relationships remain
+sufficient; neither new resource introduces an identity or role assignment.
+Existing runtime versions remain Python 3.12.12 and Python 3.13; no Node app.
+Published agent/guardrail configuration and synthetic PII runtime tests remain
+post-deployment steps, not claimed as complete here.
+
 ## 8. Parameter Semantics
 
 | Parameter | Behavior |
@@ -121,9 +203,10 @@ resourcegroup-with-subscriptionowner path does not invoke MicroHack helper cmdle
 
 ## 9. Persistence
 
-Commit and push this deployment context document only.
+Commit and push deployment context directly to main.
 Keep generated template, local parameters, logs, and runtime user IDs out of git.
-No changes to labs, scripts, infrastructure, or workflows are planned.
+Publish integrated lab5 code, data and tests on feat/integrated-lab5-provisioning
+through a PR; require an approving review before merging.
 
 ## 10. Deployment Result
 
@@ -172,12 +255,12 @@ configuration matching the example implementation.
 
 Reuse existing RG, Foundry account/models, Storage, Search and monitoring.
 Preserve bootcamp projects, existing indexes and participant work.
-Do not rerun the original core or change any existing resource SKU.
+Do not recreate the original core or change any existing resource SKU.
 Example source: foundry-bootcamp-2026-operate-integrate, revision f6e4f70.
 Confirmed names: lab5-support-agent and lab5-support-agent-copilot, project lab5.
 User requested integration into deploy-lab.ps1 and one foundry-core.bicep rather
 than a standalone deployment script.
-Validation proof above applies to the original core only, not this extension.
+The Integrated Lab5 Validation subsection above covers this extension.
 Code changes require a branch, PR and an approving review before merging.
 
 ### Approved Extension Design
@@ -195,20 +278,21 @@ User explicitly approved this integrated design and its costs.
   separate private Function/Table accounts, this addition must not disable the shared
   endpoint or break baseline indexing. The Function MCP endpoint uses a system key
   held only in Azure/Foundry configuration, never in participant outputs.
-- Package the local 17 KB articles, archived KB variant, five policies, their license,
+- Package the local 17 KB articles including the archived variant, five policies, their license,
   and 40 synthetic calls. Preserve existing blobs and Table records on reruns.
 - Native Blob knowledge sources create separate 1536-vector KB/policy indexes and
-  a lab5-prefixed support-knowledge base. A separate call-records index exposes the
-  seed snapshot; history/CRUD remains authoritative in Table via MCP, not policy
-  knowledge. Golden support-call-tests.jsonl is excluded from ingestion.
+  a lab5-prefixed support-knowledge base. Per the user's subsequent clarification,
+  calls use Table/MCP only, with no call-records Search index.
+  Golden support-call-tests.jsonl is excluded from ingestion.
 - The existing PowerShell hook provisions data-plane knowledge and Function code
   after ARM. Bicep cannot directly deploy Search data-plane indexes or agent/skill
   versions; keep those steps in an internal PowerShell helper called by the hook.
 - Publish/reuse three immutable service-desk skills and deploy both agent definitions,
   retaining the example's Microsoft Copilot harness and code interpreter.
   Read tools do not require approval; create/update/delete always require approval.
-- Do not enable recurring evaluations or seed-triggered paid agent traffic. Run only
-  bounded read-only deployment smoke checks.
+- Do not enable recurring evaluations or seed-triggered paid agent traffic.
+  Following the user's final instruction, live deployment smoke checks are
+  default-off and require BOOTCAMP_VERIFY_LAB5=true.
 
 ### Extension Capacity
 
@@ -218,3 +302,225 @@ Existing Storage, Search and model quotas were validated for the core; this
 extension consumes no additional account/service or model-deployment capacity.
 Native Search knowledge sources may incur ingestion/embedding/query costs.
 The existing Search has ample index object capacity (Serverless 10000 indexes).
+
+### Extension Preparation Proof
+
+PowerShell syntax and the updated single Bicep template compile successfully.
+All 89 core provisioning tests passed across the combined run and the focused
+rerun of its corrected architecture assertion. The four lab5 tests verify
+byte-identical packaged data, exclusion of golden test answers, complete seed
+read-back, write-free MCP verification and refusal to reuse unowned agents.
+Five Function unit tests verify preservation, conflicts, customer-scoped
+pagination, etag/confirmation requirements and non-retryable uncertain writes.
+All 22 content-pack tests and the repository structure check pass. Generated
+deployment context is now explicitly excluded from the Student ZIP.
+Python runtimes are 3.12.12 (existing clock) and 3.13 (new Function);
+there is no Node application. Azure CLI and azd are available, authenticated,
+and the Copilot harness extension checks passed. The target subscription's
+tenant and existing resource names/SKUs/tags were read back before validation.
+New static role checks cover Function Blob/Queue host access, Table-only CRUD,
+lab5 Foundry/Search/telemetry access and Search embedding/planning access.
+No new principal receives subscription- or RG-scoped deployment roles.
+
+### Approved Scope Amendment and Recovery
+
+The user explicitly clarified that support-calls need no Search index and must
+use only the lab5-support-calls MCP. The user approved deleting only the already
+created redundant lab5-support-calls Search index; its deletion and HTTP 404
+read-back succeeded. Knowledge indexes, baseline, call seed blobs and Table
+are retained. The hook no longer creates, expects or outputs a calls Search index.
+Call verification is read-only MCP pagination covering every supplied seed ID.
+
+The initial integrated ARM deployment succeeded, as did both native knowledge
+sources, source/vector coverage, reference-grounded retrieval and knowledge MCP.
+Function publication through the installed CLI failed with HTTP 403 because
+SCM basic publishing credentials are disabled. Network restrictions allow access;
+basic auth remains disabled. Recovery uses Entra-authenticated native Flex
+OneDeploy with remote Python build and bounded deployment-status polling, matching
+the official Azure/functions-action implementation. No permissions or security
+controls are weakened.
+https://learn.microsoft.com/azure/azure-functions/functions-deployment-technologies
+https://github.com/Azure/functions-action/blob/master/src/appservice-rest/Kudu/azure-app-kudu-service.ts
+
+### Extension Validation Checklist
+
+- [x] All validation checks pass
+  - [x] Core validation (CLI, auth, build, provider validation, full-template what-if).
+  - [x] Azure Policy validation for the existing resource group.
+  - [x] Static role and data-operation verification.
+  - [x] Python build/tests and Node runtime applicability check.
+- [x] Deploy through the existing hook without recycling.
+- [x] Complete resource/configuration provisioning; retain earlier knowledge,
+  40-call MCP and core verification evidence without repeating expensive checks.
+
+### Skill Import Recovery
+
+The corrected hook verified the Function remote build, seven native MCP tools,
+all 40 call IDs and the ordinary support agent. Skill publication failed because
+the native assetstore reported ResourceMsiTokenDoesntHavePermissionsOnStorage:
+the lab5 project identity needs Blob Data Contributor on stinwttxonoxogo.
+The same scoped role already exists for the bootcamp project. Add it to the
+single template for lab5; keep Storage public access and shared-key controls
+unchanged. The user approved removal of only the three failed lab5 skill records
+stuck in Creating; their first cleanup was verified. A diagnostic retry recreated
+only the failed triage record, which needs the same approved cleanup after RBAC
+recovery. No skill content/version used by an agent is overwritten or deleted.
+
+### Final Extension Result
+
+The skill Blob Contributor role recovery and Function publication succeeded.
+Both lab5-support-agent and lab5-support-agent-copilot are active version 1;
+all three skills are version 1. The managed-harness preview flag is scoped to
+the provisioning process and restored. Existing-project endpoint bindings match
+the installed azd scaffold. Server-sorted skill references no longer cause
+duplicate agent versions.
+
+The final data-plane phase completed successfully using the original hook's
+successful bootcamp-core ARM outputs. It reused both agent versions and the
+unchanged Function package, uploaded no changed knowledge containers, and
+synchronized the authenticated MCP connection. No paid retrieval, MCP
+initialization/tool-schema, call-ID read-back, skill-download or ingestion-wait
+checks ran. Fifteen focused local lab5 tests pass, including default-off checks,
+explicit opt-in and asynchronous knowledge provisioning.
+
+BOOTCAMP_VERIFY_LAB5=true explicitly enables the slower live checks. Required
+resource ownership, version pins, deployment/build completion and connection
+configuration remain mandatory. Knowledge ingestion runs asynchronously by
+default. Fresh Function deployments package the 40-call seed and lazily add
+missing Table rows on first MCP use; this environment's 40 rows were already
+seeded during earlier verification. Participant records are preserved.
+
+Prior live evidence confirms all 23 required role tuples, unchanged four models,
+100000 baseline tickets, KB/policy knowledge retrieval and the seven native
+Function MCP tools. Support calls use Table/MCP only; no calls Search index
+exists. The ordinary agent returned a grounded cited response. Copilot inference
+was rate-limited on the existing 10-unit mini deployment; further smoke testing
+was stopped at the user's instruction. No model capacity was increased.
+
+Endpoints:
+
+- Lab5 project: https://foundry-sir-prompts-a-lot-inwttxonoxogo.services.ai.azure.com/api/projects/lab5
+- Calls MCP: https://lab5-support-calls-inwttxonoxogo.azurewebsites.net/runtime/webhooks/mcp
+- Knowledge MCP: https://srch-inwttxonoxogo.search.windows.net/knowledgebases/lab5-support-knowledge/mcp?api-version=2026-11-01-preview
+
+Knowledge indexes: lab5-support-kb-source-index and
+lab5-support-policy-source-index. Function: lab5-support-calls-inwttxonoxogo.
+Returned nonsecret deployment values are retained only in the session workspace.
+
+Implementation published as commit b4d3790 on feat/integrated-lab5-provisioning:
+https://github.com/MathieuRietman/foundry-bootcamp/pull/2
+The PR is open and unmerged pending an approving review. Deployment context is
+published separately to main; the shared notebook branch is not switched.
+
+## 12. Lab5 Date-Time and Support Toolbox Addition
+
+Requested: include bootcamp-date-time in lab5 and collect the three MCP services
+in one support-toolbox. Reuse the existing clock app; create no additional app,
+model, Storage or Search resource. Keep the confirmed tenant, subscription,
+foundry-labxxx resource group and Sweden Central location.
+
+Plan:
+
+- Add a conditional lab5-bootcamp-date-time connection under lab5 in the existing
+  foundry-core.bicep, targeting the existing clock MCP endpoint.
+- Provision an owned immutable support-toolbox version containing knowledge-base,
+  support-calls and bootcamp-date-time MCP tools and their existing connections.
+- Create a version-specific authenticated toolbox connection with
+  UserEntraToken and audience https://ai.azure.com.
+- Connect both support agents to the same pinned toolbox endpoint. Keep Code
+  Interpreter separate, all three skills pinned, read tools approval-free and
+  create/update/delete explicitly approval-protected using toolbox-prefixed names.
+- Preserve existing agent/toolbox versions and participant data. Reuse unchanged
+  versions on subsequent deployments; do not overwrite unrelated connections.
+- Keep expensive live retrieval, MCP and ingestion checks default-off. Validate
+  focused local tests, Bicep/provider operations and deployment configuration.
+- Publish code to the existing unmerged PR and context separately to main,
+  without switching or cleaning the shared notebook branch.
+
+Approval: user explicitly approved this three-MCP interpretation and attachment
+to both agents. Additional app/model capacity: none.
+
+Preparation proof: 20 focused lab5 tests pass; Bicep builds successfully with
+existing schema/safe-access warnings. The preflight confirmed installed tooling
+and authentication, but its ambient azd default resolves a different project.
+Execution therefore uses only the explicit original ARM outputs, tenant,
+subscription, project endpoint and per-project azd environment; it does not
+change global Azure/azd defaults.
+
+### Toolbox Validation Checklist
+
+- [x] All validation checks pass
+  - [x] Core validation: authenticated CLI, Bicep build, ARM validation and what-if.
+  - [x] Azure Policy validation against the confirmed resource group.
+  - [x] Resource/data-operation RBAC verification.
+  - [x] Runtime check: existing Python clock and Python 3.13 Function; no Node app.
+
+## 13. Lab5 Customer Support PII Guardrail
+
+User requested customer-support-guardrail, deployed and tested, applicable only
+to the two lab5 agents. Add an account RAI policy in the same Bicep template
+without assigning it to the shared model deployments or bootcamp agents.
+Attach its full ARM ID through rai_config on both lab5 agent definitions.
+
+Use synchronous Blocking mode, Microsoft.DefaultV2 as the base, and enabled
+blocking Completion controls for the native PII protection identifiers. This
+prevents detected PII from reaching final output while allowing customer
+identifiers in legitimate support input. Do not alter toolbox write approvals.
+
+Read-only research confirmed the actual regional filter catalog, including
+NameProtection, EmailProtection, PhoneNumberProtection, AddressProtection,
+financial/government ID and credential-protection controls. Microsoft documents
+rai_config on PromptAgentDefinition and requires checking policy existence
+because invalid references can fail open.
+
+Validation will include policy existence/configuration, attachment only to lab5,
+unchanged shared deployment policies, and bounded synthetic-PII enforcement
+tests. Do not use real customer data, log secrets, increase model capacity or
+restart the unrelated expensive knowledge/call-seed smoke checks.
+
+### Deployed Toolbox and Guardrail Result
+
+Completed on 2026-11-29 in the confirmed tenant/subscription and foundry-labxxx.
+The Incremental bootcamp-core deployment succeeded. Two provider-specific
+deployment errors were recovered without deletions: connection names are shared
+across projects, so the lab5 clock connection uses lab5-bootcamp-date-time;
+the RAI policy update is serialized after the model chain and clock connection
+to avoid account-level RequestConflict. Corrected provider validation and the
+architecture regression pass.
+
+support-toolbox version 1 contains all three MCP sources. Both agents use its
+exact versioned endpoint and the private UserEntraToken connection support-toolbox-v1.
+Native runtime discovery exposed all nine toolbox-prefixed tools. A direct
+authenticated toolbox clock call succeeded. Code Interpreter and the three
+Copilot skill version-1 references remain unchanged; writes require approval.
+
+lab5-support-agent version 2 and lab5-support-agent-copilot version 3 are active
+and contain the exact customer-support-guardrail ARM ID. The CLI ignored a
+JSON-only rai_config on Copilot version 2; the supported azure.yaml
+policies[].raiPolicyName mapping published the corrected version 3. Older
+immutable versions were preserved. Native read-back verifies the current versions.
+All 46 requested output PII controls are enabled and blocking synchronously.
+
+Bounded synthetic enforcement tests passed on both current agents: READY
+completed normally, while an artificial example.com email was blocked. The
+ordinary agent returned incomplete_details.reason=content_filter without
+disclosing the email; Copilot returned HTTP 400 content_filter with an explicit
+personally_identifiable_information / Email detection at the output stage.
+Copilot requires stored conversations and does not support tool_choice or
+max_output_tokens overrides; only synthetic test content was submitted.
+No real customer data was used and no model capacity was increased.
+
+The default-fast integrated provisioning helper subsequently completed and
+reused toolbox v1, ordinary agent v2 and Copilot v3 without new versions or
+Function publication. Expensive knowledge retrieval, ingestion waits, all-call
+read-back and skill-content downloads remained disabled. Fourteen final focused
+tests passed; earlier toolbox/fail-closed cases and the serialization regression
+also passed. Live verification again confirmed 23 required scoped role tuples,
+100000 preserved baseline tickets, no calls Search index, and four unchanged
+model deployments.
+
+Toolbox MCP:
+https://foundry-sir-prompts-a-lot-inwttxonoxogo.services.ai.azure.com/api/projects/lab5/toolboxes/support-toolbox/versions/1/mcp?api-version=v1
+Implementation published as da8efaf in
+https://github.com/MathieuRietman/foundry-bootcamp/pull/2.
+The PR remains open and is not merged without an approving review.
