@@ -21,6 +21,16 @@ function Assert-Traffic {
 
 function global:azd {
     $global:lab05TrafficCalls.Add(@($args))
+    if ($args[4] -ne '--agent-endpoint') {
+        $global:LASTEXITCODE = 1
+        Write-Output 'ERROR: --agent-endpoint cannot be combined with a positional agent name'
+        return
+    }
+    if ($args -contains '--protocol') {
+        $global:LASTEXITCODE = 1
+        Write-Output 'ERROR: --agent-endpoint cannot be combined with --protocol'
+        return
+    }
     $errorText = $global:lab05TrafficErrors[$global:lab05TrafficCalls.Count]
     $global:LASTEXITCODE = if ($errorText -or $global:lab05TrafficFailAt -eq $global:lab05TrafficCalls.Count) { 1 } else { 0 }
     if ($errorText) { Write-Error $errorText -ErrorAction Continue }
@@ -43,7 +53,8 @@ try {
     & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -SupportVersion 10
     Assert-Traffic ($global:lab05TrafficCalls.Count -eq 4) 'Default traffic must send only two support turns and two support dataset requests.'
     foreach ($call in $global:lab05TrafficCalls) {
-        Assert-Traffic ($call[3] -eq 'lab5-support-agent') 'Default traffic must never invoke Copilot.'
+        Assert-Traffic ($call[$call.IndexOf('--agent-endpoint') + 1] -eq
+            "$endpoint/agents/lab5-support-agent/endpoint/protocols/openai/responses?api-version=v1") 'Default traffic must never invoke Copilot.'
     }
     $global:lab05TrafficCalls.Clear()
 
@@ -54,18 +65,20 @@ try {
     for ($i = 0; $i -lt $calls.Count; $i++) {
         $call = $calls[$i]
         $agent = if ($i -notin 2, 3) { 'lab5-support-agent' } else { 'lab5-support-agent-copilot' }
-        Assert-Traffic ($call[0..3] -join ' ' -eq "ai agent invoke $agent") 'Wrong command or agent order.'
+        Assert-Traffic ($call[0..2] -join ' ' -eq 'ai agent invoke' -and
+            $call[4] -eq '--agent-endpoint') 'Endpoint invocation must have only the message as a positional argument.'
         Assert-Traffic ($call[$call.IndexOf('--agent-endpoint') + 1] -eq "$endpoint/agents/$agent/endpoint/protocols/openai/responses?api-version=v1") 'Wrong remote endpoint.'
         Assert-Traffic ($call -contains '--no-prompt' -and $call -notcontains '--local') 'Invocation must be noninteractive and remote.'
+        Assert-Traffic ($call -notcontains '--protocol') 'The protocol must come from the agent endpoint URL.'
         Assert-Traffic (($call -contains '--new-conversation') -eq ($i -notin 1, 3)) 'Conversation must be reused only for follow-up turns.'
         Assert-Traffic (($call -contains '--new-session') -eq ($i -notin 1, 3)) 'Session reset must match conversation reset.'
         $version = if ($agent -eq 'lab5-support-agent') { '10' } else { '2' }
         Assert-Traffic ($call[$call.IndexOf('--version') + 1] -eq $version) 'Wrong pinned version.'
         Assert-Traffic (($call -join ' ') -notmatch 'PRIVATE|mcp_approval_response') 'Reference data or approval response leaked.'
     }
-    Assert-Traffic ($calls[0][4] -eq $calls[2][4]) 'Both agents must receive the same initial question.'
-    Assert-Traffic ($calls[1][4] -eq $calls[3][4] -and $calls[1][4] -match 'CALL-1002') 'Both agents must receive the same follow-up.'
-    Assert-Traffic (($calls[4..7] | ForEach-Object { $_[4] }) -join '|' -eq
+    Assert-Traffic ($calls[0][3] -eq $calls[2][3]) 'Both agents must receive the same initial question.'
+    Assert-Traffic ($calls[1][3] -eq $calls[3][3] -and $calls[1][3] -match 'CALL-1002') 'Both agents must receive the same follow-up.'
+    Assert-Traffic (($calls[4..7] | ForEach-Object { $_[3] }) -join '|' -eq
         'Read customer history.|Propose a write; I have NOT approved.|Read customer history.|Propose a write; I have NOT approved.') 'Wrong dataset query order.'
 
     $calls.Clear()

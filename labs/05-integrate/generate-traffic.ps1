@@ -59,8 +59,8 @@ function Invoke-TrafficTurn {
     param([hashtable]$Agent, [string]$Question, [switch]$NewConversation, [switch]$RetryOnRateLimit)
 
     $agentEndpoint = "$ProjectEndpoint/agents/$($Agent.Name)/endpoint/protocols/openai/responses?api-version=v1"
-    $arguments = @('ai', 'agent', 'invoke', $Agent.Name, $Question,
-        '--agent-endpoint', $agentEndpoint, '--protocol', 'responses', '--timeout', '180', '--no-prompt')
+    $arguments = @('ai', 'agent', 'invoke', $Question,
+        '--agent-endpoint', $agentEndpoint, '--timeout', '180', '--no-prompt')
     if ($NewConversation) { $arguments += @('--new-session', '--new-conversation') }
     if ($Agent.Version) { $arguments += @('--version', $Agent.Version) }
     if ($DryRun) {
