@@ -87,13 +87,14 @@ passwords or API keys, and do not commit `.env`.
 **Route A - Jupyter notebook (recommended).** In the same lab terminal:
 
 ```powershell
-if (-not (Test-Path .\.venv)) {
-    uv venv .venv --python 3.12
-}
-uv pip install --python .\.venv\Scripts\python.exe `
-    "azure-ai-projects>=2.1.0" azure-identity openai python-dotenv ipykernel
+uv sync
 code .\notebooks\00-agent-test-traffic.ipynb
 ```
+
+This resolves the notebook dependencies from `pyproject.toml` and creates or
+updates the lab's `.venv`, including the Foundry SDK and Jupyter kernel. It
+uses `uv.lock` and updates it if the manifest or registry configuration has
+changed. No global Python installation is modified.
 
 In the notebook toolbar, select **Select Kernel > Python Environments** and
 choose this lab's `.venv\Scripts\python.exe`. Do not select a similarly named
