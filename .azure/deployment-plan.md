@@ -142,6 +142,14 @@ No resources or subscription Reader assignments were deleted.
 | Evaluation knowledge/toolbox | Hook verified three ingested files, retrieval and MCP file_search |
 | Public clock MCP | healthz HTTP 200; initialize and get_current_datetime succeeded |
 | Live RBAC | All 13 expected principal/role/resource-scope tuples asserted |
+| Azure-generated Failure Anomalies alert | Recovered successfully after registering Microsoft.AlertsManagement |
+
+Azure created two successful policy deployments and an automatic Application
+Insights Failure Anomalies alert deployment alongside bootcamp-core. The alert
+initially failed because Microsoft.AlertsManagement was not registered.
+Registered that provider, exported Azure's original alert template, validated it,
+and retried only that same named alert deployment in Incremental mode. It succeeded;
+the lab hook was not rerun and no second lab environment was created.
 
 The project OpenAI endpoint supports Responses, but not the tested models listing
 or embeddings routes. Embeddings were verified using the provisioned account's
