@@ -176,8 +176,13 @@ Record the start time, agent/version, and a **Conversation ID** and **Response
 ID** from the output where available. In azd output, also keep any invocation
 or session identifier; do not confuse it with a Conversation ID. Select **Stop**
 in Jupyter or press **Ctrl+C** in PowerShell to stop new requests. An in-flight
-request can continue server-side. The script stops on CLI errors without
-retrying.
+request can continue server-side. Only the **dataset traffic loop** retries
+429 (Too Many Requests) errors: it prints and counts each rate limit, waits
+60 seconds, and retries the failed request up to three times. Completed
+questions are not replayed. The summary reports completed dataset requests
+and 429 responses separately. Retries can add cloud requests and waiting time.
+Other errors, exhausted retries, and errors in the initial two-turn tests
+still stop immediately.
 
 The notebook uses the project endpoint for the standard agent and an
 agent-specific endpoint for Copilot. The CLI route uses agent-specific
@@ -355,6 +360,7 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 | Azure CLI or azd 401/403 | Check tenant, subscription and the relevant login; azd has its own login. Ask the organizer to verify access |
 | `azd ai agent` or a flag is unavailable | Install/update azd and its `microsoft.foundry` extension; check `azd ai agent invoke --help` |
 | Pending tool approval | Inspect it but do not approve. Subsequent dataset questions use fresh conversations |
+| 429 Too Many Requests / token rate limit | The dataset loop waits 60 seconds and retries up to three times. If exhausted, stop and allow the deployment quota to recover; use a longer interval for a later run rather than immediately rerunning everything |
 | Empty traces or metrics | Check time range, allow up to 15 minutes, then verify Application Insights / Log Analytics connection and read access with the organizer |
 | No evaluation score | Check enabled rule, target, trigger, sampling, limits and judge permissions; distinguish no sample / invocation error from a judge Fail |
 | Legacy evaluator cannot read a CLI response | Use the notebook's standard-agent project endpoint route; report Copilot/agent-endpoint compatibility separately |

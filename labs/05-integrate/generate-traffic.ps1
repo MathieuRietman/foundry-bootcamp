@@ -48,9 +48,11 @@ $agents = @(
     @{ Name = 'lab5-support-agent-copilot'; Version = $CopilotVersion }
 )
 $followup = 'Now read CALL-1002 for that same customer. What is its stored resolution? Do not change any records.'
+$rateLimitHits = 0
+$completedTrafficRequests = 0
 
 function Invoke-TrafficTurn {
-    param([hashtable]$Agent, [string]$Question, [switch]$NewConversation)
+    param([hashtable]$Agent, [string]$Question, [switch]$NewConversation, [switch]$RetryOnRateLimit)
 
     $agentEndpoint = "$ProjectEndpoint/agents/$($Agent.Name)/endpoint/protocols/openai/responses?api-version=v1"
     $arguments = @('ai', 'agent', 'invoke', $Agent.Name, $Question,
@@ -62,9 +64,27 @@ function Invoke-TrafficTurn {
         return
     }
 
-    & azd @arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "azd invocation failed for $($Agent.Name) (exit $LASTEXITCODE). No retry was attempted."
+    if (-not $RetryOnRateLimit) {
+        & azd @arguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "azd invocation failed for $($Agent.Name) (exit $LASTEXITCODE). No retry was attempted."
+        }
+        return
+    }
+    $PSNativeCommandUseErrorActionPreference = $false
+    for ($attempt = 0; ; $attempt++) {
+        $output = & azd @arguments 2>&1
+        $exitCode = $LASTEXITCODE
+        $output | ForEach-Object { Write-Host $_ }
+        if ($exitCode -eq 0) { return }
+        if (($output -join "`n") -notmatch '\b429\b|Too Many Requests|RateLimitError') {
+            throw "azd invocation failed for $($Agent.Name) (exit $exitCode). No retry was attempted."
+        }
+        $script:rateLimitHits++
+        Write-Host "429 Too Many Requests for $($Agent.Name); total: $script:rateLimitHits"
+        if ($attempt -eq 3) { throw 'Retry limit reached. Traffic stopped after three retries.' }
+        Write-Host "Waiting 60s before retry $($attempt + 1)/3..."
+        Start-Sleep -Seconds 60
     }
 }
 
@@ -83,8 +103,12 @@ for ($round = 1; $round -le $Rounds; $round++) {
     foreach ($case in $cases) {
         foreach ($agent in $agents) {
             Write-Host "`nRound $round | $($case.id) | $($agent.Name)"
-            Invoke-TrafficTurn -Agent $agent -Question $case.query -NewConversation
+            Invoke-TrafficTurn -Agent $agent -Question $case.query -NewConversation -RetryOnRateLimit
+            $completedTrafficRequests++
             if (-not $DryRun -and $IntervalSeconds -gt 0) { Start-Sleep -Seconds $IntervalSeconds }
         }
     }
+}
+if (-not $DryRun) {
+    Write-Host "Completed dataset requests: $completedTrafficRequests | 429 responses: $rateLimitHits"
 }

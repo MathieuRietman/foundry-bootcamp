@@ -8,6 +8,8 @@ $configEnv = Join-Path $configDirectory '.env'
 $endpoint = 'https://example.services.ai.azure.com/api/projects/lab5'
 $global:lab05TrafficCalls = [Collections.Generic.List[object]]::new()
 $global:lab05TrafficFailAt = 0
+$global:lab05TrafficErrors = @{}
+$global:lab05TrafficSleeps = [Collections.Generic.List[int]]::new()
 $originalExitCode = $global:LASTEXITCODE
 $originalEndpoint = $env:AZURE_AI_PROJECT_ENDPOINT
 
@@ -18,7 +20,14 @@ function Assert-Traffic {
 
 function global:azd {
     $global:lab05TrafficCalls.Add(@($args))
-    $global:LASTEXITCODE = if ($global:lab05TrafficFailAt -eq $global:lab05TrafficCalls.Count) { 1 } else { 0 }
+    $errorText = $global:lab05TrafficErrors[$global:lab05TrafficCalls.Count]
+    $global:LASTEXITCODE = if ($errorText -or $global:lab05TrafficFailAt -eq $global:lab05TrafficCalls.Count) { 1 } else { 0 }
+    if ($errorText) { Write-Error $errorText -ErrorAction Continue }
+}
+
+function global:Start-Sleep {
+    param([int]$Seconds)
+    $global:lab05TrafficSleeps.Add($Seconds)
 }
 
 try {
@@ -72,6 +81,39 @@ try {
     Assert-Traffic ($failed -and $calls.Count -eq 2) 'CLI failure must stop immediately without retry.'
 
     $calls.Clear()
+    $global:lab05TrafficFailAt = 0
+    $global:lab05TrafficErrors = @{ 5 = 'Error code: 429 - token rate limit exceeded'; 6 = 'Too Many Requests' }
+    $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 6>&1 | Out-String
+    Assert-Traffic ($calls.Count -eq 10) 'Two 429 failures must add only two attempts.'
+    Assert-Traffic (($calls[4] -join '|') -eq ($calls[5] -join '|') -and
+        ($calls[5] -join '|') -eq ($calls[6] -join '|')) 'Retry must preserve the failed question and agent arguments.'
+    Assert-Traffic (($global:lab05TrafficSleeps -join ',') -eq '60,60') 'Wait 60 seconds for each 429 before retry.'
+    Assert-Traffic ($output -match 'Completed dataset requests: 4 \| 429 responses: 2') 'Summary must count successes and 429s separately.'
+
+    $calls.Clear()
+    $global:lab05TrafficSleeps.Clear()
+    $global:lab05TrafficErrors = @{ 5 = 'HTTP 429'; 6 = 'HTTP 429'; 7 = 'HTTP 429'; 8 = 'HTTP 429' }
+    $failed = $false
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    catch { $failed = $_.Exception.Message -match 'Retry limit reached' }
+    Assert-Traffic ($failed -and $calls.Count -eq 8 -and $global:lab05TrafficSleeps.Count -eq 3) 'Persistent 429 must stop after three retries, not continue to the next case.'
+
+    $calls.Clear()
+    $global:lab05TrafficSleeps.Clear()
+    $global:lab05TrafficErrors = @{ 1 = 'HTTP 429' }
+    $failed = $false
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    catch { $failed = $_.Exception.Message -match 'No retry was attempted' }
+    Assert-Traffic ($failed -and $calls.Count -eq 1 -and $global:lab05TrafficSleeps.Count -eq 0) 'Initial two-turn tests must still not retry.'
+
+    $calls.Clear()
+    $global:lab05TrafficErrors = @{ 5 = 'HTTP 503' }
+    $failed = $false
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    catch { $failed = $_.Exception.Message -match 'No retry was attempted' }
+    Assert-Traffic ($failed -and $calls.Count -eq 5 -and $global:lab05TrafficSleeps.Count -eq 0) 'Dataset errors other than rate limits must not retry.'
+
+    $calls.Clear()
     Set-Content -LiteralPath $fixture -Value '{"id":"bad","query":""}'
     $failed = $false
     try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture }
@@ -82,13 +124,14 @@ try {
     try { & $lab -ProjectEndpoint 'https://YOUR_RESOURCE.services.ai.azure.com/api/projects/lab5' -DatasetPath $fixture }
     catch { $failed = $_.Exception.Message -match 'existing HTTPS' }
     Assert-Traffic ($failed -and $calls.Count -eq 0) 'Placeholder endpoint must fail before cloud requests.'
-    Write-Host 'PASS: traffic order, endpoints, version pins, conversation reuse, isolated rounds, query-only payloads, dry run, configuration precedence, fail-fast and invalid input.'
+    Write-Host 'PASS: traffic order, endpoints, version pins, conversation reuse, query-only payloads, dry run, configuration, bounded dataset-only 429 retries, counters, fail-fast and invalid input.'
 } finally {
     Remove-Item -LiteralPath $fixture -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $configScript, $configEnv -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $configDirectory -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath Function:\azd
-    Remove-Variable lab05TrafficCalls, lab05TrafficFailAt -Scope Global
+    Remove-Item -LiteralPath Function:\Start-Sleep
+    Remove-Variable lab05TrafficCalls, lab05TrafficFailAt, lab05TrafficErrors, lab05TrafficSleeps -Scope Global
     $global:LASTEXITCODE = $originalExitCode
     $env:AZURE_AI_PROJECT_ENDPOINT = $originalEndpoint
 }
