@@ -21,9 +21,17 @@ function Get-AgentDefinition([hashtable]$Config, [string]$File) {
     $source.rai_config.rai_policy_name = $Config.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID
     foreach ($tool in $source.tools) {
         if ($tool.type -ne 'mcp') { continue }
-        if ($tool.server_label -ne 'support-toolbox') { throw 'Unexpected support-agent MCP server.' }
-        $tool.server_url = $Config.SUPPORT_TOOLBOX_MCP_ENDPOINT
-        $tool.project_connection_id = $Config.SUPPORT_TOOLBOX_CONNECTION_NAME
+        switch ($tool.server_label) {
+            'support-calls' {
+                $tool.server_url = $Config.SUPPORT_CALLS_MCP_ENDPOINT
+                $tool.project_connection_id = 'lab5-support-calls'
+            }
+            'knowledge-base' {
+                $tool.server_url = $Config.KNOWLEDGE_BASE_MCP_ENDPOINT
+                $tool.project_connection_id = 'lab5-support-knowledge'
+            }
+            default { throw 'Unexpected support-agent MCP server.' }
+        }
         if ($tool.ContainsKey('allowed_tools') -and $tool.allowed_tools -is [array]) {
             $tool.allowed_tools = @{ tool_names = $tool.allowed_tools }
         }
@@ -67,73 +75,6 @@ function Get-LabVersions([hashtable]$Config, [string]$Kind, [string]$Name) {
 
 function Get-AgentVersions([hashtable]$Config, [string]$Name) {
     Get-LabVersions $Config 'agents' $Name
-}
-
-function Get-SupportToolboxDefinition([hashtable]$Config) {
-    $definition = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'support-toolbox.json') -Raw |
-        ConvertFrom-Json -AsHashtable -Depth 100
-    $endpoints = @{
-        'knowledge-base' = $Config.KNOWLEDGE_BASE_MCP_ENDPOINT
-        'support-calls' = $Config.SUPPORT_CALLS_MCP_ENDPOINT
-        'bootcamp-date-time' = $Config.DATE_TIME_MCP_ENDPOINT
-    }
-    foreach ($tool in $definition.tools) { $tool.server_url = $endpoints[$tool.server_label] }
-    return $definition
-}
-
-function Sync-SupportToolbox([hashtable]$Config) {
-    $name = 'support-toolbox'
-    $base = "$($Config.AZURE_AI_PROJECT_ENDPOINT)/toolboxes/$name"
-    $desired = Get-SupportToolboxDefinition $Config
-    $versions = @(Get-LabVersions $Config 'toolboxes' $name)
-    $matching = $null
-    foreach ($version in $versions) {
-        if (-not $version.ContainsKey('metadata') -or
-            $version.metadata['bootcamp'] -ne 'foundry-bootcamp-lab5') {
-            throw 'Existing support-toolbox is not owned by lab5.'
-        }
-        $actual = $version.Clone()
-        $actual.tools = @($actual.tools | Sort-Object server_label)
-        $expected = $desired.Clone()
-        $expected.tools = @($expected.tools | Sort-Object server_label)
-        if (Test-LabContains $actual $expected) { $matching = $version }
-    }
-    if (-not $matching) {
-        $matching = Invoke-LabRequest $Config POST "$base/versions?api-version=v1" $desired
-    }
-    if (-not $matching -or [string]$matching.version -notmatch '^[1-9][0-9]*$' -or
-        -not (Test-LabContains $matching.metadata $desired.metadata)) {
-        throw 'Toolbox publication did not return an owned version.'
-    }
-    $saved = Invoke-LabRequest $Config GET "$base/versions/$($matching.version)?api-version=v1"
-    $actual = $saved.Clone()
-    $actual.tools = @($actual.tools | Sort-Object server_label)
-    $expected = $desired.Clone()
-    $expected.tools = @($expected.tools | Sort-Object server_label)
-    if (-not (Test-LabContains $actual $expected)) { throw 'Published toolbox configuration differs.' }
-    $current = Invoke-LabRequest $Config GET "$base`?api-version=v1"
-    if ([string]$current.default_version -ne [string]$matching.version) {
-        $null = Invoke-LabCli azd @('ai', 'toolbox', 'publish', $name, [string]$matching.version,
-            '--project-endpoint', $Config.AZURE_AI_PROJECT_ENDPOINT, '--no-prompt')
-    }
-    $endpoint = "$base/versions/$($matching.version)/mcp?api-version=v1"
-    $connectionName = "$name-v$($matching.version)"
-    $url = "https://management.azure.com$($Config.AZURE_AI_PROJECT_RESOURCE_ID)/connections/$connectionName`?api-version=2025-10-01-preview"
-    $properties = @{
-        category = 'RemoteTool'; authType = 'UserEntraToken'; audience = 'https://ai.azure.com'
-        target = $endpoint; isSharedToAll = $false
-        metadata = @{ type = 'toolbox_MCP'; toolboxName = $name; toolboxVersion = [string]$matching.version
-            bootcamp = 'foundry-bootcamp-lab5' }
-    }
-    $connection = Invoke-LabRequest $Config GET $url -AllowMissing
-    if ($connection -and -not (Test-LabContains $connection.properties $properties)) {
-        throw 'Existing toolbox connection differs; it was not overwritten.'
-    }
-    if (-not $connection) { $null = Invoke-LabRequest $Config PUT $url @{ properties = $properties } }
-    $Config.SUPPORT_TOOLBOX_NAME = $name
-    $Config.SUPPORT_TOOLBOX_VERSION = [string]$matching.version
-    $Config.SUPPORT_TOOLBOX_MCP_ENDPOINT = $endpoint
-    $Config.SUPPORT_TOOLBOX_CONNECTION_NAME = $connectionName
 }
 
 function Test-AgentDefinition([hashtable]$Actual, [hashtable]$Expected) {
@@ -216,8 +157,6 @@ function Deploy-Copilot([hashtable]$Config) {
             AZURE_AI_MODEL_DEPLOYMENT_NAME = $Config.MODEL_DEPLOYMENT_NAME
             KNOWLEDGE_BASE_MCP_ENDPOINT = $Config.KNOWLEDGE_BASE_MCP_ENDPOINT
             SUPPORT_CALLS_MCP_ENDPOINT = $Config.SUPPORT_CALLS_MCP_ENDPOINT
-            SUPPORT_TOOLBOX_MCP_ENDPOINT = $Config.SUPPORT_TOOLBOX_MCP_ENDPOINT
-            SUPPORT_TOOLBOX_CONNECTION_NAME = $Config.SUPPORT_TOOLBOX_CONNECTION_NAME
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = $Config.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID
         }.GetEnumerator()) {
             $null = Invoke-LabCli azd @('env', 'set', $entry.Key, [string]$entry.Value, '-e', $environment)
@@ -402,7 +341,6 @@ try {
         Publish-LabFunction $config $zip
     }
     Sync-LabMcpConnection $config
-    Sync-SupportToolbox $config
     Test-Lab5Runtime $config $records
     $null = Update-AzTag -ResourceId $config.SUPPORT_CALLS_FUNCTION_APP_RESOURCE_ID `
         -Tag @{ 'bootcamp-package-sha256' = $hash } -Operation Merge
@@ -428,8 +366,6 @@ try {
         Lab5KbIndexName = $config.SUPPORT_KB_INDEX_NAME; Lab5PolicyIndexName = $config.SUPPORT_POLICY_INDEX_NAME
         Lab5CallsMcpEndpoint = $Outputs.Lab5CallsMcpEndpoint
         Lab5DateTimeMcpEndpoint = $config.DATE_TIME_MCP_ENDPOINT
-        Lab5ToolboxName = $config.SUPPORT_TOOLBOX_NAME; Lab5ToolboxVersion = $config.SUPPORT_TOOLBOX_VERSION
-        Lab5ToolboxMcpEndpoint = $config.SUPPORT_TOOLBOX_MCP_ENDPOINT
         Lab5GuardrailResourceId = $config.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID
         Lab5FunctionAppName = $Outputs.Lab5FunctionAppName
     }

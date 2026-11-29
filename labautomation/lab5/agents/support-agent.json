@@ -14,13 +14,21 @@
     },
     {
       "type": "mcp",
-      "server_label": "support-toolbox",
-      "server_url": "${SUPPORT_TOOLBOX_MCP_ENDPOINT}",
-      "project_connection_id": "${SUPPORT_TOOLBOX_CONNECTION_NAME}",
+      "server_label": "support-calls",
+      "server_url": "${SUPPORT_CALLS_MCP_ENDPOINT}",
+      "project_connection_id": "lab5-support-calls",
       "require_approval": {
-        "never": { "tool_names": ["knowledge-base___knowledge_base_retrieve", "bootcamp-date-time___get_current_datetime", "support-calls___list_calls", "support-calls___get_call", "support-calls___list_calls_by_status", "support-calls___count_calls_by_status"] },
-        "always": { "tool_names": ["support-calls___create_call", "support-calls___update_call", "support-calls___delete_call"] }
+        "never": { "tool_names": ["list_calls", "get_call", "list_calls_by_status", "count_calls_by_status"] },
+        "always": { "tool_names": ["create_call", "update_call", "delete_call"] }
       }
+    },
+    {
+      "type": "mcp",
+      "server_label": "knowledge-base",
+      "server_url": "${KNOWLEDGE_BASE_MCP_ENDPOINT}",
+      "project_connection_id": "lab5-support-knowledge",
+      "allowed_tools": { "tool_names": ["knowledge_base_retrieve"] },
+      "require_approval": "never"
     }
   ]
 }
