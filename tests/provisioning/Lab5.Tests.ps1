@@ -13,7 +13,6 @@ BeforeAll {
     Set-Content -LiteralPath $helperPath -Value ($functions.Extent.Text -join "`n")
     . $helperPath
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'agents') -Destination (Join-Path $TestDrive 'agents') -Recurse
-    Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'support-toolbox.json') -Destination $TestDrive
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'pii-filter-names.json') -Destination $TestDrive
 }
 
@@ -53,76 +52,35 @@ Describe 'Fail-closed guardrail attachment' {
     }
 }
 
-Describe 'Shared support toolbox' {
+Describe 'Direct support and knowledge MCP tools' {
     BeforeEach {
-        $script:ToolboxConfig = @{
-            AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/project'
-            AZURE_AI_PROJECT_RESOURCE_ID = '/owned/project'
+        $script:AgentConfig = @{
             KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://search.example/mcp'
             SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
-            DATE_TIME_MCP_ENDPOINT = 'https://clock.example/mcp'
             MODEL_DEPLOYMENT_NAME = 'chat'
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
         }
-        Mock Get-LabVersions { if ($Config.ContainsKey('TestSaved')) { $Config.TestSaved } }
-        Mock Invoke-LabMcpRpc { throw 'Unexpected live MCP test.' }
-        Mock Invoke-LabRequest {
-            if ($Uri -like '*management.azure.com*') {
-                if ($Method -eq 'PUT') { $Config.TestConnection = $Definition }
-                return $Config['TestConnection']
-            }
-            if ($Method -eq 'POST') {
-                $Config.TestSaved = $Definition.Clone()
-                $Config.TestSaved.version = '1'
-                return $Config.TestSaved
-            }
-            if ($Uri -match '/versions/1\?') { return $Config.TestSaved }
-            return @{ default_version = '1' }
-        }
     }
 
-    It 'publishes all three MCP services once and reuses the authenticated pinned version' {
-        Sync-SupportToolbox $script:ToolboxConfig
-        Sync-SupportToolbox $script:ToolboxConfig
-        $script:ToolboxConfig.TestSaved.tools.Count | Should -Be 3
-        $script:ToolboxConfig.TestSaved.tools.server_url | Should -Contain 'https://clock.example/mcp'
-        ($script:ToolboxConfig.TestSaved.tools | Where-Object server_label -eq 'bootcamp-date-time').project_connection_id |
-            Should -Be 'lab5-bootcamp-date-time'
-        $script:ToolboxConfig.TestConnection.properties.authType | Should -Be 'UserEntraToken'
-        $script:ToolboxConfig.TestConnection.properties.isSharedToAll | Should -BeFalse
-        $script:ToolboxConfig.TestConnection.properties.target |
-            Should -Be 'https://foundry.example/project/toolboxes/support-toolbox/versions/1/mcp?api-version=v1'
-        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
-        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'PUT' }
-        Should -Invoke Invoke-LabMcpRpc -Times 0
-    }
-
-    It 'rejects an unowned toolbox without publishing or modifying connections' {
-        Mock Get-LabVersions { @{ metadata = @{ bootcamp = 'someone-else' }; version = '1' } }
-        { Sync-SupportToolbox $script:ToolboxConfig } | Should -Throw '*not owned*'
-        Should -Invoke Invoke-LabRequest -Times 0
-    }
-
-    It 'does not repoint an incompatible existing connection' {
-        $script:ToolboxConfig.TestConnection = @{ properties = @{ target = 'https://someone-else.example' } }
-        { Sync-SupportToolbox $script:ToolboxConfig } | Should -Throw '*not overwritten*'
-        Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -eq 'PUT' }
-    }
-
-    It 'attaches <File> to the same toolbox while preserving arithmetic and write approval' -ForEach @(
+    It 'attaches <File> directly while preserving arithmetic and write approval' -ForEach @(
         @{ File = 'support-agent.json' }
         @{ File = 'support-agent-copilot.json' }
     ) {
-        Sync-SupportToolbox $script:ToolboxConfig
-        $agent = Get-AgentDefinition $script:ToolboxConfig $File
+        $agent = Get-AgentDefinition $script:AgentConfig $File
         @($agent.definition.tools | Where-Object type -eq 'code_interpreter').Count | Should -Be 1
         $mcp = @($agent.definition.tools | Where-Object type -eq 'mcp')
-        $mcp.Count | Should -Be 1
-        $mcp[0].server_url | Should -Be $script:ToolboxConfig.SUPPORT_TOOLBOX_MCP_ENDPOINT
-        $mcp[0].project_connection_id | Should -Be 'support-toolbox-v1'
-        $mcp[0].require_approval.always.tool_names | Should -Contain 'support-calls___delete_call'
-        $mcp[0].require_approval.never.tool_names | Should -Contain 'bootcamp-date-time___get_current_datetime'
-        $mcp[0].require_approval.never.tool_names | Should -Not -Contain 'support-calls___delete_call'
+        $mcp.Count | Should -Be 2
+        $mcp[0].server_label | Should -Be 'support-calls'
+        $mcp[0].server_url | Should -Be $script:AgentConfig.SUPPORT_CALLS_MCP_ENDPOINT
+        $mcp[0].project_connection_id | Should -Be 'lab5-support-calls'
+        $mcp[0].require_approval.always.tool_names | Should -Be @('create_call', 'update_call', 'delete_call')
+        $mcp[0].require_approval.never.tool_names |
+            Should -Be @('list_calls', 'get_call', 'list_calls_by_status', 'count_calls_by_status')
+        $mcp[1].server_label | Should -Be 'knowledge-base'
+        $mcp[1].server_url | Should -Be $script:AgentConfig.KNOWLEDGE_BASE_MCP_ENDPOINT
+        $mcp[1].project_connection_id | Should -Be 'lab5-support-knowledge'
+        $mcp[1].allowed_tools.tool_names | Should -Be @('knowledge_base_retrieve')
+        $mcp[1].require_approval | Should -Be 'never'
         $agent.definition.rai_config.rai_policy_name |
             Should -Be '/owned/account/raiPolicies/customer-support-guardrail'
     }
@@ -257,6 +215,7 @@ Describe 'Asynchronous knowledge provisioning' {
             AZURE_AI_ACCOUNT_NAME = 'foundry'
             EMBEDDING_MODEL_DEPLOYMENT_NAME = 'embedding'
             MODEL_DEPLOYMENT_NAME = 'chat'
+            JUDGE_MODEL_DEPLOYMENT_NAME = 'bootcamp-judge'
         }
         Sync-LabKnowledgeContent $config
         $config.SUPPORT_KB_INDEX_NAME | Should -Be 'lab5-support-kb-source-index'
@@ -265,6 +224,17 @@ Describe 'Asynchronous knowledge provisioning' {
         Should -Invoke Invoke-LabRequest -ModuleName KnowledgeDeployment -Times 0 -ParameterFilter {
             $Uri -match '/indexes/'
         }
+        Should -Invoke Invoke-LabRequest -ModuleName KnowledgeDeployment -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'PUT' -and $Uri -match '/knowledgebases/' -and
+            $Definition.models[0].azureOpenAIParameters.deploymentId -eq 'bootcamp-judge' -and
+            $Definition.models[0].azureOpenAIParameters.modelName -eq 'gpt-5.4-nano'
+        }
+    }
+
+    It 'rejects a missing retrieval model before uploading or configuring knowledge' {
+        { Sync-LabKnowledgeContent @{} } | Should -Throw '*configured judge model*'
+        Should -Invoke Sync-LabDocuments -ModuleName KnowledgeDeployment -Times 0
+        Should -Invoke Invoke-LabRequest -ModuleName KnowledgeDeployment -Times 0
     }
 }
 
@@ -276,7 +246,7 @@ Describe 'Copilot preview activation' {
         foreach ($name in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP',
             'AZURE_LOCATION', 'AZURE_AI_PROJECT_ENDPOINT', 'AZURE_AI_PROJECT_RESOURCE_ID',
             'AZURE_AI_ACCOUNT_NAME', 'MODEL_DEPLOYMENT_NAME', 'KNOWLEDGE_BASE_MCP_ENDPOINT',
-            'SUPPORT_CALLS_MCP_ENDPOINT', 'SUPPORT_TOOLBOX_MCP_ENDPOINT', 'SUPPORT_TOOLBOX_CONNECTION_NAME',
+            'SUPPORT_CALLS_MCP_ENDPOINT',
             'CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID')) {
             $script:Config[$name] = 'test-value'
         }

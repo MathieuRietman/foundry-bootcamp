@@ -98,13 +98,20 @@ ownership and version-pin checks still stop provisioning. The Function packages
 the call seed and imports missing Table rows on first MCP use; existing rows
 are never replaced.
 
-Lab5 also reuses the existing clock MCP through its `lab5-bootcamp-date-time`
-connection, avoiding the account-wide name owned by the bootcamp project.
-`support-toolbox` groups the knowledge, support-calls and date-time
-MCP services. Both agents use the same immutable toolbox version and a matching
-Entra-authenticated connection; Code Interpreter remains a separate tool.
-Toolbox-prefixed read tools require no approval, while call creation, updates
-and deletion retain mandatory approval. No extra clock app is deployed.
+Both lab5 agents attach two MCP services directly, in order: `support-calls`
+through `lab5-support-calls`, then `knowledge-base` through
+`lab5-support-knowledge`. No support toolbox is created or attached.
+Code Interpreter remains a separate arithmetic tool. Read tools require no
+approval; call creation, updates and deletion retain mandatory approval.
+The clock connection remains available but is not attached to either agent.
+
+The lab5 knowledge base uses `bootcamp-judge` (`gpt-5.4-nano`) for retrieval
+planning, separating those requests from the agents' `bootcamp-chat` model.
+Vector ingestion still uses `bootcamp-embedding` (`text-embedding-3-small`).
+Retrieval shares the judge deployment's quota with continuous evaluations;
+this change does not eliminate rate limits or increase model quota.
+New environments receive the direct tools. Reruns create matching new agent
+versions without deleting old versions, toolboxes or participant records.
 
 `customer-support-guardrail` blocks detected PII in lab5 agent output using the
 native protection controls and synchronous filtering. It is attached only to

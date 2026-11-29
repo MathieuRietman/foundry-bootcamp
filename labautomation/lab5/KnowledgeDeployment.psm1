@@ -170,6 +170,9 @@ function Wait-LabKnowledgeSource {
 
 function Sync-LabKnowledgeContent {
     param([hashtable]$Config)
+    if ([string]::IsNullOrWhiteSpace($Config['JUDGE_MODEL_DEPLOYMENT_NAME'])) {
+        throw 'Knowledge retrieval requires the configured judge model deployment.'
+    }
     $uploaded = Sync-LabDocuments $Config
     foreach ($source in $script:Sources) {
         $desired = New-LabKnowledgeSource $Config $source
@@ -238,7 +241,7 @@ function Sync-LabKnowledgeContent {
         knowledgeSources = @($script:Sources | ForEach-Object { @{ name = $_.name } })
         models = @(@{ kind = 'azureOpenAI'; azureOpenAIParameters = @{
             resourceUri = "https://$($Config.AZURE_AI_ACCOUNT_NAME).openai.azure.com"
-            deploymentId = $Config.MODEL_DEPLOYMENT_NAME; modelName = 'gpt-5.4-mini'
+            deploymentId = $Config.JUDGE_MODEL_DEPLOYMENT_NAME; modelName = 'gpt-5.4-nano'
         }})
         retrievalReasoningEffort = @{ kind = 'low' }; outputMode = 'extractiveData'
         retrieveDefaults = @{ maxRuntimeInSeconds = 45; maxOutputDocuments = 8; maxOutputSizeInTokens = 9000 }
