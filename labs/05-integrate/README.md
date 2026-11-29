@@ -1,5 +1,22 @@
 # Lab 05: Operate and Integrate it
 
+All lab 5 commands below run in **PowerShell 7 (`pwsh`) on Windows or Linux**,
+including the repository's **Dev Container** or **GitHub Codespaces** environment
+for lab 5. Paths use `/` on both platforms; keep PowerShell as your terminal
+because the PowerShell scripts are not Bash commands.
+
+**Limited TPM budget:** our tokens-per-minute allowance is small, so requests
+can quickly hit **HTTP 429 (Too Many Requests)**. We have built in automatic,
+bounded retries wherever practical: the dataset loop waits 60 seconds and
+retries the failed request up to three times, including returned
+`rate_limit_exceeded` responses. The demo app also retries up to three times per
+API operation, honoring `Retry-After` / `retry-after-ms` or exponential back-off
+with jitter; a requested wait above 60 seconds is reported without retrying
+early. Completed questions and unrelated failures are not replayed. Initial
+two-turn notebook/PowerShell tests still stop on errors. Retry exhaustion stops
+the request; let quota recover before trying again, rather than immediately
+rerunning everything. Retries add waiting time and can add paid requests.
+
 Start with real traffic, then investigate what happened. You test the prepared
 `lab5-support-agent`, follow a conversation into its trace, inspect operational
 metrics and continuous evaluation scores, test policy and guardrail boundaries,
@@ -11,8 +28,7 @@ models across your subscription.
 All traffic, guardrail tests, evaluations and optimization exercises below use
 `lab5-support-agent` on `bootcamp-chat`. Copilot is available only for optional
 manual comparison, on its own `bootcamp-chat-test` deployment (`gpt-6.1-terra`,
-10000 TPM). Its higher token use is why it is excluded from the standard tests;
-separating the deployments does not remove its rate limits.
+10000 TPM). Its higher token use is why it is excluded from the standard tests.
 
 ## Prerequisites
 
@@ -71,6 +87,23 @@ not yet been verified end to end in the participant environment.
 
 ## Quick start
 
+### Optional: use the Dev Container or GitHub Codespaces
+
+The repository includes `.devcontainer/devcontainer.json` for **lab 5**.
+Locally, install Docker and VS Code's **Dev Containers** extension, open the
+repository root and select **Dev Containers: Reopen in Container**.
+Alternatively, on the repository's GitHub page select **Code > Codespaces >
+Create codespace** on a branch containing the devcontainer configuration.
+Codespaces uses the same Linux development environment without requiring local
+Docker; Codespaces compute/storage may have separate charges.
+
+Wait for setup to finish. It prepares PowerShell, Azure CLI/Bicep, azd and its
+agent extensions, uv, the root Python dependencies and the
+**Python (bootcamp-s5)** Jupyter kernel. Open a `pwsh` terminal at the repository
+root and follow the sign-in and `.env` steps below. Setup deliberately does
+**not** authenticate to Azure or deploy resources. For Route C, open the app's
+forwarded port through VS Code's **Ports** tab; keep port visibility **Private**.
+
 ### 1. Open the lab and sign in
 
 In VS Code, open the **repository root**. Open a **PowerShell 7**
@@ -120,16 +153,12 @@ Use your actual endpoint, not the example. The traffic tools only need this
 setting from `.env`; authentication uses Entra login. Do not add tokens,
 passwords or API keys, and do not commit `.env`.
 
-The local `demo-app\app.py` also loads `labs\05-integrate\.env`, regardless
+The local `demo-app/app.py` also loads `labs/05-integrate/.env`, regardless
 of the terminal's working directory. Existing process environment variables
 take precedence over the file.
 In local mode it starts on `PORT` (default **8080**) and tries consecutive
 ports if one is already in use. Open the URL printed at startup. Cloud mode
 keeps its configured port and fails if it is unavailable.
-The demo app retries HTTP 429 rate limits up to three times per API operation.
-It honors `Retry-After` / `retry-after-ms`, or uses exponential back-off with
-jitter when no valid delay is supplied. A requested wait above 60 seconds is
-reported without retrying early. Other API errors are not retried.
 
 ### 3. Prepare one traffic route
 
@@ -151,8 +180,11 @@ No global Python installation is modified. If your terminal is already at the
 root, use `uv sync` without `--project`.
 
 In the notebook toolbar, select **Select Kernel > Python Environments** and
-choose **`<repository-root>\.venv\Scripts\python.exe`**, not a `.venv` inside
-the lab folder. Keep the repository root open as your VS Code workspace.
+choose the root environment: **`<repository-root>/.venv/Scripts/python.exe`**
+on Windows or **`<repository-root>/.venv/bin/python`** on Linux. In the Dev
+Container or Codespaces, you can select **Python (bootcamp-s5)** directly.
+Do not select a `.venv` inside the lab folder. Keep the repository root open
+as your VS Code workspace.
 If it is not listed, refresh the environment list or use
 **Python: Select Interpreter > Enter interpreter path** to select that
 executable, then select it as the notebook kernel.
@@ -180,30 +212,47 @@ dataset run when you want to test how an application calls the prepared agents.
 Complete sign-in and endpoint setup above; no new agent deployment, azd
 environment or API key is required.
 
-1. In `labs\05-integrate\.env`, set the exact saved versions supplied by the
-   organizer or shown in **Build > Agents**. Replace the version placeholders
-   below with numeric versions; the app pins versions and does **not**
-   automatically select the newest one.
+1. In `labs/05-integrate/.env`, fill in **`AZURE_SUBSCRIPTION_ID` with the
+   actual lab subscription ID**. Find it in **Azure Portal > Subscriptions >
+   your lab subscription > Overview > Subscription ID**, or run:
+
+   ```powershell
+   az account show --query id --output tsv
+   ```
+
+   This prints the currently selected Azure CLI subscription. If it is not the
+   lab subscription, list your subscriptions and select the correct one first:
+
+   ```powershell
+   az account list --query "[].{name:name,id:id,tenant:tenantId}" --output table
+   az account set --subscription "<participant-subscription-id>"
+   az account show --query id --output tsv
+   ```
+
+   Copy that ID into `.env`. Also set the exact saved versions supplied by the
+   organizer or shown in **Build > Agents**. Replace the placeholders below;
+   the app pins versions and does **not** automatically select the newest one.
 
    ```dotenv
+   AZURE_SUBSCRIPTION_ID=<participant-subscription-id>
    AGENT_LAB5_SUPPORT_AGENT_NAME=lab5-support-agent
    AGENT_LAB5_SUPPORT_AGENT_VERSION=<saved-support-version>
    AGENT_LAB5_SUPPORT_AGENT_COPILOT_NAME=lab5-support-agent-copilot
    AGENT_LAB5_SUPPORT_AGENT_COPILOT_VERSION=<saved-copilot-version>
    ```
 
-   If `AZURE_TENANT_ID` or `AZURE_SUBSCRIPTION_ID` is present, use the actual
-   organizer-provided ID, not a `YOUR_...` placeholder. Keep local mode
+   If `AZURE_TENANT_ID` is present, use the actual organizer-provided tenant ID,
+   not a `YOUR_...` placeholder. Keep local mode
    (`DEMO_AUTH_MODE=local`, the default) and leave `M365_ENABLED` unset or
    `false`. This exercise does not configure cloud hosting or Microsoft 365.
 
 2. Return to the **repository root**. If the terminal is still in
-   `labs\05-integrate`, first run `Set-Location ..\..`; do not repeat this if
+   `labs/05-integrate`, first run `cd ../..`; do not repeat this if
    you are already at the root. Install the root dependencies and start:
 
    ```powershell
    uv sync
-   uv run .\labs\05-integrate\demo-app\app.py
+   uv run ./labs/05-integrate/demo-app/app.py
    ```
 
    Leave this terminal running. Open the printed URL, normally
@@ -259,10 +308,10 @@ Choose **one** route:
    select Run All.** Setup finds the dataset and saved numeric versions. The
    standard agent's two turns share one conversation, then every dataset
    question goes to `lab5-support-agent` in a new conversation.
-2. **PowerShell:** run the following from `labs\05-integrate`:
+2. **PowerShell:** run the following from `labs/05-integrate`:
 
    ```powershell
-   .\generate-traffic.ps1 -Rounds 1 -IntervalSeconds 5
+   ./generate-traffic.ps1 -Rounds 1 -IntervalSeconds 5
    ```
 
    This sends the same questions in the same order, including the standard
@@ -271,7 +320,7 @@ Choose **one** route:
    recorded in the portal:
 
    ```powershell
-   .\generate-traffic.ps1 -SupportVersion <support-version> -Rounds 1
+   ./generate-traffic.ps1 -SupportVersion <support-version> -Rounds 1
    ```
 3. **Local app:** use Route C above to start the app and send the interactive
    history/follow-up tests. Record the response IDs, then continue with step 2.
@@ -289,14 +338,8 @@ Record the start time, agent/version, and a **Conversation ID** and **Response
 ID** from the output where available. In azd output, also keep any invocation
 or session identifier; do not confuse it with a Conversation ID. Select **Stop**
 in Jupyter or press **Ctrl+C** in PowerShell to stop new requests. An in-flight
-request can continue server-side. Only the **dataset traffic loop** retries
-429 (Too Many Requests) errors, including returned `rate_limit_exceeded`
-responses: it prints and counts each rate limit, waits
-60 seconds, and retries the failed request up to three times. Completed
-questions are not replayed. The summary reports completed dataset requests
-and 429 responses separately. Retries can add cloud requests and waiting time.
-Other errors, exhausted retries, and errors in the initial two-turn tests
-still stop immediately.
+request can continue server-side. Use the completed-request summary to record
+the actual workload.
 
 The notebook uses the project endpoint for the standard agent. The CLI route
 uses its agent-specific endpoint. They generate the same workload, not identical response
@@ -604,17 +647,16 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 
 | Symptom | Action |
 |---|---|
-| Missing Python module or wrong kernel | Select `<repository-root>\.venv\Scripts\python.exe`; from `labs\05-integrate`, rerun `uv sync --project ..\..`, restart the kernel and run from the top |
+| Missing Python module or wrong kernel | Select the root interpreter: `<repository-root>/.venv/Scripts/python.exe` on Windows or `<repository-root>/.venv/bin/python` on Linux; from `labs/05-integrate`, rerun `uv sync --project ../..`, restart the kernel and run from the top |
 | Missing or example project endpoint | Edit the lab's `.env`; use the lab 5 project overview's endpoint, then rerun setup |
-| Demo app cannot start / missing module | From the repository root, run `uv sync`, then `uv run .\labs\05-integrate\demo-app\app.py`; keep local mode and leave M365 disabled |
+| Demo app cannot start / missing module | From the repository root, run `uv sync`, then `uv run ./labs/05-integrate/demo-app/app.py`; keep local mode and leave M365 disabled |
 | Demo app opens on a different port | Use the startup URL; local mode tries the next port when 8080 is occupied |
 | Demo app uses the wrong project or version | Check the lab `.env`, its pinned `AGENT_LAB5_...` settings and any overriding process environment variables; restart the app |
-| Demo app reports rate limit / request failure | Inspect the terminal. HTTP 429 retries are bounded; other failures are not replayed. Check status and tool evidence, allow quota to recover, and do not treat an empty or failed answer as success |
+| Demo app reports request failure | Inspect the terminal, status and tool evidence; do not treat an empty or failed answer as success |
 | Agent not found / no saved version | Check project and agent names; ask the organizer to restore prepared assets, not deploy a replacement |
 | Azure CLI or azd 401/403 | Check tenant, subscription and the relevant login; azd has its own login. Ask the organizer to verify access |
 | `azd ai agent` or a flag is unavailable | Install/update azd and its `microsoft.foundry` extension; check `azd ai agent invoke --help` |
 | Pending tool approval | Inspect it but do not approve. Subsequent dataset questions use fresh conversations |
-| 429 Too Many Requests / token rate limit | The dataset loop waits 60 seconds and retries up to three times. If exhausted, stop and allow the deployment quota to recover; use a longer interval for a later run rather than immediately rerunning everything |
 | Empty traces or metrics | Check time range, allow up to 15 minutes, then verify Application Insights / Log Analytics connection and read access with the organizer |
 | No evaluation score | Check enabled rule, target, trigger, sampling, limits and judge permissions; distinguish no sample / invocation error from a judge Fail |
 | Guardrail missing / synthetic email is returned | Verify the current agent version's guardrail attachment with the organizer; do not change shared model policies. A refusal without filter evidence is inconclusive |
