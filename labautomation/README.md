@@ -48,6 +48,23 @@ ownership and version-pin checks still stop provisioning. The Function packages
 the call seed and imports missing Table rows on first MCP use; existing rows
 are never replaced.
 
+Lab5 also reuses the existing clock MCP through its `lab5-bootcamp-date-time`
+connection, avoiding the account-wide name owned by the bootcamp project.
+`support-toolbox` groups the knowledge, support-calls and date-time
+MCP services. Both agents use the same immutable toolbox version and a matching
+Entra-authenticated connection; Code Interpreter remains a separate tool.
+Toolbox-prefixed read tools require no approval, while call creation, updates
+and deletion retain mandatory approval. No extra clock app is deployed.
+
+`customer-support-guardrail` blocks detected PII in lab5 agent output using the
+native protection controls and synchronous filtering. It is attached only to
+the two lab5 agents; shared model deployments and other agents keep their existing
+policies. Detection is probabilistic, not a guarantee against every possible
+PII disclosure. Verify enforcement with synthetic data before relying on it.
+The Copilot service also declares the policy in `azure.yaml` under
+`policies[].raiPolicyName`; the CLI does not preserve a JSON-only `rai_config`.
+Provisioning checks the actual policy and both published agent definitions.
+
 ## Operator prerequisites
 
 - MicroHack must authenticate its provisioner, set the subscription context and

@@ -281,6 +281,23 @@ $global:Lab5ProvisionCount++
         }
         $project.condition | Should -Be "[parameters('enableLab5')]"
         $project.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]"
+        $clock = @($arm.resources | Where-Object {
+            $_.type -eq 'Microsoft.CognitiveServices/accounts/projects/connections' -and
+            $_.name -match "'lab5'" -and $_.name -match "'lab5-bootcamp-date-time'"
+        })
+        $clock.Count | Should -Be 1
+        $clock[0].condition | Should -Be "[parameters('enableLab5')]"
+        $clock[0].properties.authType | Should -Be 'None'
+        @($arm.resources | Where-Object type -eq 'Microsoft.App/containerApps').Count | Should -Be 1
+        $policy = @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/raiPolicies')
+        $policy.Count | Should -Be 1
+        $policy[0].condition | Should -Be "[parameters('enableLab5')]"
+        $policy[0].properties.mode | Should -Be 'Blocking'
+        $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), 'bootcamp-judge')]"
+        $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects/connections', variables('accountName'), 'lab5', 'lab5-bootcamp-date-time')]"
+        foreach ($model in @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments')) {
+            $model.properties['raiPolicyName'] | Should -Not -Be 'customer-support-guardrail'
+        }
         $chat = $arm.resources | Where-Object { $_.type -eq 'Microsoft.CognitiveServices/accounts/deployments' -and $_.properties.model.name -eq 'gpt-5.4-mini' }
         $chat.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), 'lab5')]"
         $app = $arm.resources | Where-Object type -eq 'Microsoft.Web/sites'

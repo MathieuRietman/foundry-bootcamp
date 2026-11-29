@@ -9,5 +9,8 @@ services:
     $ref: ./agents/support-agent-copilot.json
     harness:
       type: microsoft_copilot_preview
+    policies:
+      - type: rai_policy
+        raiPolicyName: ${CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID}
     uses:
       - lab5

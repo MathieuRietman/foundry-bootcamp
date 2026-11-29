@@ -12,6 +12,120 @@ BeforeAll {
     $helperPath = Join-Path $TestDrive 'lab5-helper-functions.ps1'
     Set-Content -LiteralPath $helperPath -Value ($functions.Extent.Text -join "`n")
     . $helperPath
+    Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'agents') -Destination (Join-Path $TestDrive 'agents') -Recurse
+    Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'support-toolbox.json') -Destination $TestDrive
+    Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'pii-filter-names.json') -Destination $TestDrive
+}
+
+Describe 'Fail-closed guardrail attachment' {
+    BeforeEach {
+        $script:GuardrailConfig = @{
+            AZURE_AI_PROJECT_RESOURCE_ID = '/owned/account/projects/lab5'
+            CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
+        }
+        Mock Invoke-LabRequest {
+            @{
+                tags = @{ 'bootcamp-component' = 'lab5-guardrail' }
+                properties = @{
+                    mode = 'Blocking'; basePolicyName = 'Microsoft.DefaultV2'
+                    contentFilters = @((Get-Content (Join-Path $script:Lab5Root 'pii-filter-names.json') -Raw |
+                        ConvertFrom-Json) | ForEach-Object {
+                        @{ name = $_; source = 'Completion'; enabled = $true; blocking = $true }
+                    })
+                }
+            }
+        }
+    }
+
+    It 'checks all requested output controls before creating either agent' {
+        { Assert-SupportGuardrail $script:GuardrailConfig } | Should -Not -Throw
+    }
+
+    It 'refuses a missing policy instead of relying on a fail-open agent API' {
+        Mock Invoke-LabRequest { $null }
+        { Assert-SupportGuardrail $script:GuardrailConfig } | Should -Throw '*missing or differs*'
+    }
+
+    It 'refuses a policy outside the lab5 account without making a request' {
+        $script:GuardrailConfig.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/another/account/raiPolicies/customer-support-guardrail'
+        { Assert-SupportGuardrail $script:GuardrailConfig } | Should -Throw '*outside*'
+        Should -Invoke Invoke-LabRequest -Times 0
+    }
+}
+
+Describe 'Shared support toolbox' {
+    BeforeEach {
+        $script:ToolboxConfig = @{
+            AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/project'
+            AZURE_AI_PROJECT_RESOURCE_ID = '/owned/project'
+            KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://search.example/mcp'
+            SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
+            DATE_TIME_MCP_ENDPOINT = 'https://clock.example/mcp'
+            MODEL_DEPLOYMENT_NAME = 'chat'
+            CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
+        }
+        Mock Get-LabVersions { if ($Config.ContainsKey('TestSaved')) { $Config.TestSaved } }
+        Mock Invoke-LabMcpRpc { throw 'Unexpected live MCP test.' }
+        Mock Invoke-LabRequest {
+            if ($Uri -like '*management.azure.com*') {
+                if ($Method -eq 'PUT') { $Config.TestConnection = $Definition }
+                return $Config['TestConnection']
+            }
+            if ($Method -eq 'POST') {
+                $Config.TestSaved = $Definition.Clone()
+                $Config.TestSaved.version = '1'
+                return $Config.TestSaved
+            }
+            if ($Uri -match '/versions/1\?') { return $Config.TestSaved }
+            return @{ default_version = '1' }
+        }
+    }
+
+    It 'publishes all three MCP services once and reuses the authenticated pinned version' {
+        Sync-SupportToolbox $script:ToolboxConfig
+        Sync-SupportToolbox $script:ToolboxConfig
+        $script:ToolboxConfig.TestSaved.tools.Count | Should -Be 3
+        $script:ToolboxConfig.TestSaved.tools.server_url | Should -Contain 'https://clock.example/mcp'
+        ($script:ToolboxConfig.TestSaved.tools | Where-Object server_label -eq 'bootcamp-date-time').project_connection_id |
+            Should -Be 'lab5-bootcamp-date-time'
+        $script:ToolboxConfig.TestConnection.properties.authType | Should -Be 'UserEntraToken'
+        $script:ToolboxConfig.TestConnection.properties.isSharedToAll | Should -BeFalse
+        $script:ToolboxConfig.TestConnection.properties.target |
+            Should -Be 'https://foundry.example/project/toolboxes/support-toolbox/versions/1/mcp?api-version=v1'
+        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'PUT' }
+        Should -Invoke Invoke-LabMcpRpc -Times 0
+    }
+
+    It 'rejects an unowned toolbox without publishing or modifying connections' {
+        Mock Get-LabVersions { @{ metadata = @{ bootcamp = 'someone-else' }; version = '1' } }
+        { Sync-SupportToolbox $script:ToolboxConfig } | Should -Throw '*not owned*'
+        Should -Invoke Invoke-LabRequest -Times 0
+    }
+
+    It 'does not repoint an incompatible existing connection' {
+        $script:ToolboxConfig.TestConnection = @{ properties = @{ target = 'https://someone-else.example' } }
+        { Sync-SupportToolbox $script:ToolboxConfig } | Should -Throw '*not overwritten*'
+        Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -eq 'PUT' }
+    }
+
+    It 'attaches <File> to the same toolbox while preserving arithmetic and write approval' -ForEach @(
+        @{ File = 'support-agent.json' }
+        @{ File = 'support-agent-copilot.json' }
+    ) {
+        Sync-SupportToolbox $script:ToolboxConfig
+        $agent = Get-AgentDefinition $script:ToolboxConfig $File
+        @($agent.definition.tools | Where-Object type -eq 'code_interpreter').Count | Should -Be 1
+        $mcp = @($agent.definition.tools | Where-Object type -eq 'mcp')
+        $mcp.Count | Should -Be 1
+        $mcp[0].server_url | Should -Be $script:ToolboxConfig.SUPPORT_TOOLBOX_MCP_ENDPOINT
+        $mcp[0].project_connection_id | Should -Be 'support-toolbox-v1'
+        $mcp[0].require_approval.always.tool_names | Should -Contain 'support-calls___delete_call'
+        $mcp[0].require_approval.never.tool_names | Should -Contain 'bootcamp-date-time___get_current_datetime'
+        $mcp[0].require_approval.never.tool_names | Should -Not -Contain 'support-calls___delete_call'
+        $agent.definition.rai_config.rai_policy_name |
+            Should -Be '/owned/account/raiPolicies/customer-support-guardrail'
+    }
 }
 
     Describe 'Entra-authenticated Function publication' {
@@ -162,7 +276,8 @@ Describe 'Copilot preview activation' {
         foreach ($name in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP',
             'AZURE_LOCATION', 'AZURE_AI_PROJECT_ENDPOINT', 'AZURE_AI_PROJECT_RESOURCE_ID',
             'AZURE_AI_ACCOUNT_NAME', 'MODEL_DEPLOYMENT_NAME', 'KNOWLEDGE_BASE_MCP_ENDPOINT',
-            'SUPPORT_CALLS_MCP_ENDPOINT')) {
+            'SUPPORT_CALLS_MCP_ENDPOINT', 'SUPPORT_TOOLBOX_MCP_ENDPOINT', 'SUPPORT_TOOLBOX_CONNECTION_NAME',
+            'CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID')) {
             $script:Config[$name] = 'test-value'
         }
         Mock Sync-Skills {}

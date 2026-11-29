@@ -643,6 +643,36 @@ resource lab5Project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' 
   dependsOn: [project]
 }
 
+resource lab5Guardrail 'Microsoft.CognitiveServices/accounts/raiPolicies@2026-09-01' = if (enableLab5) {
+  parent: account
+  name: 'customer-support-guardrail'
+  dependsOn: [judge, lab5DateTimeConnection]
+  tags: { 'bootcamp-component': 'lab5-guardrail' }
+  properties: {
+    basePolicyName: 'Microsoft.DefaultV2'
+    mode: 'Blocking'
+    contentFilters: [for name in loadJsonContent('lab5/pii-filter-names.json'): {
+      name: name
+      source: 'Completion'
+      enabled: true
+      blocking: true
+      action: 'BLOCKING'
+    }]
+  }
+}
+
+resource lab5DateTimeConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-10-01-preview' = if (enableLab5) {
+  parent: lab5Project
+  name: 'lab5-bootcamp-date-time'
+  properties: {
+    category: 'RemoteTool'
+    authType: 'None'
+    target: mcpConnection.properties.target
+    isSharedToAll: true
+    metadata: { type: 'generic_mcp', bootcamp: 'foundry-bootcamp-lab5' }
+  }
+}
+
 resource lab5Containers 'Microsoft.Storage/storageAccounts/blobServices/containers@2024-01-01' = [for name in [
   'lab5-knowledge-kb'
   'lab5-knowledge-policies'
@@ -856,6 +886,7 @@ output Lab5FunctionAppName string = enableLab5 ? lab5Function!.name : ''
 output Lab5FunctionAppResourceId string = enableLab5 ? lab5Function!.id : ''
 output Lab5CallsMcpEndpoint string = enableLab5 ? 'https://${lab5Function!.properties.defaultHostName}/runtime/webhooks/mcp' : ''
 output Lab5KnowledgeMcpEndpoint string = enableLab5 ? lab5KnowledgeConnection!.properties.target : ''
+output Lab5GuardrailResourceId string = enableLab5 ? lab5Guardrail!.id : ''
 output FoundryAccountName string = account.name
 output StorageAccountResourceId string = storage.id
 output FoundryProjectEndpoint string = uri(account.properties.endpoints['AI Foundry API'], 'api/projects/${project.name}')
