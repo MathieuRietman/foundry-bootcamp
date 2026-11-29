@@ -43,17 +43,19 @@ alongside the original platform credentials. Copy them to
 `labs/05-integrate/.env` using its example file; never add MCP keys.
 
 The core deployment assigns two built-in **Azure Policies at resource-group
-scope**, using the settings tested in `foundry-lab003`:
+scope**, using the following settings:
 
 - **Foundry model deployments should meet eligibility requirements**:
   `Deny`, no preview models, and only models distributed directly from Azure.
 - **Foundry model deployments should only use approved models**:
-  `Deny`, publishers `OpenAI` and `Mistral AI`, with no asset-ID exceptions.
+  `Audit`, publishers `OpenAI` and `Mistral AI`, with no asset-ID exceptions.
+  Unapproved models are reported rather than blocked by this assignment.
 
 Use the publisher identifier **`OpenAI`**, not the `Open AI` label used in the
 reference assignment. The latter blocked the actual GPT deployments during
 testing. Microsoft's [model deployment policy guide](https://learn.microsoft.com/azure/foundry/how-to/model-deployment-policy)
-also uses `OpenAI`; the correction keeps Deny enabled and does not add exceptions.
+also uses `OpenAI`. The eligibility policy stays on `Deny`; the approved-model
+policy audits the unchanged publisher allowlist without adding exceptions.
 
 The stable assignment names are `foundry-model-eligibility` and
 `foundry-approved-models`. They are created before either Foundry account, reused
@@ -64,7 +66,7 @@ Contributor); participant permissions are not expanded. These policies use
 assignment creation does not prove immediate enforcement, and existing deployed
 models are not disabled or replaced. After changing assignment parameters, allow
 at least **15 minutes** for propagation before retrying a policy-blocked
-deployment. Do not disable Deny to work around the delay.
+deployment. Do not weaken the eligibility policy to work around the delay.
 
 After both agents are deployed, the hook enables **continuous evaluation** for
 `lab5-support-agent`. Its rule `lab5-support-agent-continuous` runs on `responseCompleted`, with

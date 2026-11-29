@@ -89,7 +89,7 @@ resource approvedModelsPolicy 'Microsoft.Authorization/policyAssignments@2024-04
     enforcementMode: 'Default'
     parameters: {
       effect: {
-        value: 'Deny'
+        value: 'Audit'
       }
       allowedPublishers: {
         value: [
