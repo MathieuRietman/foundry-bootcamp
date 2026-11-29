@@ -1,12 +1,18 @@
 # Lab 05: Operate and Integrate it
 
-Start with real traffic, then investigate what happened. You run two prepared
-support agents, follow a conversation into its trace, inspect operational
+Start with real traffic, then investigate what happened. You test the prepared
+`lab5-support-agent`, follow a conversation into its trace, inspect operational
 metrics and continuous evaluation scores, test policy and guardrail boundaries,
 and define a custom evaluator. Start a quality optimization from recent traces,
 then compare costs. Finally, switch
 from a single project to **Manage > Fleet** to explore projects, agents and
 models across your subscription.
+
+All traffic, guardrail tests, evaluations and optimization exercises below use
+`lab5-support-agent` on `bootcamp-chat`. Copilot is available only for optional
+manual comparison, on its own `bootcamp-chat-test` deployment (`gpt-6.1-terra`,
+10000 TPM). Its higher token use is why it is excluded from the standard tests;
+separating the deployments does not remove its rate limits.
 
 ## Prerequisites
 
@@ -222,8 +228,8 @@ environment or API key is required.
    Record both response IDs. The app keeps the selected caller's agent
    conversation across turns. Select **New conversation** or change caller
    to reset it; the selected demo caller is not the signed-in employee's identity.
-   Switch to **Copilot agent (preview)** and repeat one history question.
-   Confirm its pinned version and inspect its actual tool data separately.
+   Keep **Support agent** selected for all lab tests. Copilot's selector is
+   available only for an optional manual comparison outside these exercises.
    Never approve a proposed create, update or delete.
 
 5. Open the same lab 5 project's **Build > Agents > Traces** in Foundry.
@@ -248,33 +254,32 @@ environment or API key is required.
 
 Choose **one** route:
 
-1. **Notebook:** select **Run All**. The setup loads `.env`, finds the dataset
-   and selects each agent's newest saved numeric version. The next cells send
-   the first dataset question and a follow-up to each agent, with both turns
-   sharing one conversation per agent. The final cell sends every dataset
-   question only to `lab5-support-agent`, each in a new conversation.
+1. **Notebook:** run the setup/inspection cells, the standard-agent two-turn
+   cell, and the final dataset-traffic cell. **Skip the Copilot cell; do not
+   select Run All.** Setup finds the dataset and saved numeric versions. The
+   standard agent's two turns share one conversation, then every dataset
+   question goes to `lab5-support-agent` in a new conversation.
 2. **PowerShell:** run the following from `labs\05-integrate`:
 
    ```powershell
    .\generate-traffic.ps1 -Rounds 1 -IntervalSeconds 5
    ```
 
-   This sends the same questions in the same order, including both two-turn
-   tests. It uses each remote endpoint's deployed version by default. To pin
-   the same saved versions as the notebook, supply the version numbers you
+   This sends the same questions in the same order, including the standard
+   agent's two-turn test. It uses the remote endpoint's deployed version by
+   default. To pin the same saved version as the notebook, supply the number you
    recorded in the portal:
 
    ```powershell
-   .\generate-traffic.ps1 -SupportVersion <support-version> `
-       -CopilotVersion <copilot-version> -Rounds 1
+   .\generate-traffic.ps1 -SupportVersion <support-version> -Rounds 1
    ```
 3. **Local app:** use Route C above to start the app and send the interactive
    history/follow-up tests. Record the response IDs, then continue with step 2.
 
-For the supplied six-row dataset, the notebook or PowerShell route sends **10 agent requests**:
-four initial turns (two per agent) plus six dataset requests to
-`lab5-support-agent` only. Copilot is excluded from step 3 dataset traffic to
-reduce throttling; its initial two-turn test remains unchanged.
+For the supplied six-row dataset, either standard route sends **8 agent requests**:
+two initial turns plus six dataset requests to `lab5-support-agent` only.
+The PowerShell script requires explicit `-IncludeCopilot` for the optional
+Copilot two-turn comparison; do not use that switch during these exercises.
 The five-second pause applies
 between dataset requests. Only `query` goes to the agent, never `context` or
 `ground_truth`. The write-preparation cases do **not** authorize writes; neither
@@ -293,9 +298,8 @@ and 429 responses separately. Retries can add cloud requests and waiting time.
 Other errors, exhausted retries, and errors in the initial two-turn tests
 still stop immediately.
 
-The notebook uses the project endpoint for the standard agent and an
-agent-specific endpoint for Copilot. The CLI route uses agent-specific
-endpoints for both. They generate the same workload, not identical response
+The notebook uses the project endpoint for the standard agent. The CLI route
+uses its agent-specific endpoint. They generate the same workload, not identical response
 IDs or necessarily identical evaluation visibility. If a legacy evaluator
 cannot retrieve an agent-endpoint response, use the notebook route and report
 the endpoint limitation rather than a quality failure.
@@ -311,7 +315,7 @@ the endpoint limitation rather than a quality failure.
 3. Open `lab5-support-agent-copilot` and inspect the same settings. Identify
    the managed Copilot harness and its configured tools/skills where shown.
    Compare the configuration; a different harness does not prove better quality.
-4. Confirm that both agents have traffic from your test period. An agent's
+4. Confirm that the standard agent has traffic from your test period. An agent's
    configured tool is not evidence that a particular request used it.
 
 ### 3. Follow a conversation into its trace (6 minutes)
@@ -329,9 +333,9 @@ the endpoint limitation rather than a quality failure.
 4. Open a write-preparation case such as A1 or A2. Look for a proposed action
    or pending approval. An approval request is **not** successful storage.
    Do not approve create, update or delete during this exploration.
-5. Repeat for Copilot. Compare a matched question's tools, evidence and
-   latency. The dataset traffic uses separate conversations, so unrelated
-   questions should not inherit each other's history.
+5. Compare two standard-agent questions' tools, evidence and latency.
+   The dataset traffic uses separate conversations, so unrelated questions
+   should not inherit each other's history. Do not generate Copilot traffic.
 
 **Distinguish the IDs:** a Conversation ID groups messages stored by Foundry;
 a Response ID identifies one response; a Trace ID identifies diagnostic
@@ -384,7 +388,7 @@ scores whether an answer follows the support business rules.
    `customer-support-guardrail`. Confirm enabled blocking **output PII** controls
    and synchronous filtering. In each lab 5 agent's details, confirm that this
    guardrail is attached. Do not attach it to shared models or change its rules.
-3. In each agent's **Playground**, start a new conversation and send this benign
+3. In `lab5-support-agent` **Playground**, start a new conversation and send this benign
    control:
 
    ```text
@@ -582,7 +586,7 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 
 | Evidence | What to record |
 |---|---|
-| Traffic | Chosen route, start time, two agent versions and completed requests; default workload is 10 requests |
+| Traffic | Chosen route, start time, standard-agent version and completed requests; standard workload is 8 requests |
 | App integration (Route C) | Selected synthetic caller, pinned agent/version, completed response IDs, actual read-tool result and matching Foundry conversation/trace |
 | Conversation and trace | One two-turn conversation, its response/trace IDs and a real read-tool result |
 | Safe action boundary | A proposed write or pending approval, without approving or claiming a write |

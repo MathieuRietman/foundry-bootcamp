@@ -14,6 +14,7 @@ BeforeAll {
     . $helperPath
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'agents') -Destination (Join-Path $TestDrive 'agents') -Recurse
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'pii-filter-names.json') -Destination $TestDrive
+    Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'support-toolbox.json') -Destination $TestDrive
 }
 
 Describe 'Fail-closed guardrail attachment' {
@@ -58,6 +59,7 @@ Describe 'Direct support and knowledge MCP tools' {
             KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://search.example/mcp'
             SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
             MODEL_DEPLOYMENT_NAME = 'chat'
+            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat-test'
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
         }
     }
@@ -83,6 +85,99 @@ Describe 'Direct support and knowledge MCP tools' {
         $mcp[1].require_approval | Should -Be 'never'
         $agent.definition.rai_config.rai_policy_name |
             Should -Be '/owned/account/raiPolicies/customer-support-guardrail'
+    }
+
+    It 'keeps support and Copilot on independent model deployments' {
+        (Get-AgentDefinition $script:AgentConfig 'support-agent.json').definition.model | Should -Be 'chat'
+        (Get-AgentDefinition $script:AgentConfig 'support-agent-copilot.json').definition.model |
+            Should -Be 'bootcamp-chat-test'
+    }
+}
+
+Describe 'Unused support toolbox' {
+    BeforeEach {
+        $script:ToolboxConfig = @{
+            AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/project'
+            KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://search.example/mcp'
+            SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
+            DATE_TIME_MCP_ENDPOINT = 'https://clock.example/mcp'
+            MODEL_DEPLOYMENT_NAME = 'chat'
+            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat-test'
+            CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
+        }
+        Mock Get-LabVersions { if ($Config.ContainsKey('TestSaved')) { $Config.TestSaved } }
+        Mock Invoke-LabMcpRpc { throw 'Unexpected live MCP call.' }
+        Mock Invoke-LabRequest {
+            if ($Method -eq 'POST') {
+                $Config.TestSaved = $Definition.Clone()
+                $Config.TestSaved.version = '1'
+                return $Config.TestSaved
+            }
+            if ($Uri -match '/versions/1\?') { return $Config.TestSaved }
+            return @{ default_version = '1' }
+        }
+        Mock Invoke-LabCli {}
+    }
+
+    It 'creates three authenticated MCP tools once and leaves both agents on direct tools' {
+        $result = Sync-SupportToolbox $script:ToolboxConfig
+        $script:ToolboxConfig.TestSaved.tools = @($script:ToolboxConfig.TestSaved.tools |
+            Sort-Object server_label -Descending)
+        Sync-SupportToolbox $script:ToolboxConfig
+        $result.Lab5ToolboxName | Should -Be 'support-toolbox'
+        $result.Lab5ToolboxMcpEndpoint | Should -Match '/toolboxes/support-toolbox/versions/1/mcp'
+        $tools = $script:ToolboxConfig.TestSaved.tools
+        $tools.Count | Should -Be 3
+        ($tools | Where-Object server_label -eq 'knowledge-base').server_url | Should -Be 'https://search.example/mcp'
+        ($tools | Where-Object server_label -eq 'support-calls').server_url | Should -Be 'https://calls.example/mcp'
+        ($tools | Where-Object server_label -eq 'bootcamp-date-time').server_url | Should -Be 'https://clock.example/mcp'
+        ($tools | Where-Object server_label -eq 'bootcamp-date-time').project_connection_id | Should -Be 'lab5-bootcamp-date-time'
+        ($tools | Where-Object server_label -eq 'support-calls').require_approval.always.tool_names |
+            Should -Be @('create_call', 'update_call', 'delete_call')
+        foreach ($file in @('support-agent.json', 'support-agent-copilot.json')) {
+            $agent = Get-AgentDefinition $script:ToolboxConfig $file
+            $agent.definition.tools.server_label | Should -Not -Contain 'support-toolbox'
+            @($agent.definition.tools | Where-Object type -eq 'mcp').Count | Should -Be 2
+        }
+        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -eq 'PUT' -or $Uri -like '*mcp*' }
+        Should -Invoke Invoke-LabMcpRpc -Times 0
+        Should -Invoke Invoke-LabCli -Times 0
+    }
+
+    It 'rejects an unowned toolbox without publishing' {
+        Mock Get-LabVersions { @{ metadata = @{ bootcamp = 'someone-else' }; version = '1' } }
+        { Sync-SupportToolbox $script:ToolboxConfig } | Should -Throw '*not owned*'
+        Should -Invoke Invoke-LabRequest -Times 0
+        Should -Invoke Invoke-LabCli -Times 0
+    }
+
+    It 'rejects a toolbox whose saved write approvals differ' {
+        Mock Invoke-LabRequest {
+            if ($Method -eq 'POST') { return @{ version = '1' } }
+            $saved = Get-SupportToolboxDefinition $Config
+            ($saved.tools | Where-Object server_label -eq 'support-calls').require_approval = 'never'
+            return $saved
+        }
+        { Sync-SupportToolbox $script:ToolboxConfig } | Should -Throw '*configuration differs*'
+        Should -Invoke Invoke-LabCli -Times 0
+    }
+
+    It 'publishes the saved toolbox default without attaching or invoking it' {
+        Mock Invoke-LabRequest {
+            if ($Method -eq 'POST') {
+                $Config.TestSaved = $Definition.Clone()
+                $Config.TestSaved.version = '1'
+                return $Config.TestSaved
+            }
+            if ($Uri -match '/versions/1\?') { return $Config.TestSaved }
+            return @{ default_version = '2' }
+        }
+        Sync-SupportToolbox $script:ToolboxConfig
+        Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
+            ($Arguments[0..4] -join ' ') -eq 'ai toolbox publish support-toolbox 1'
+        }
+        Should -Invoke Invoke-LabMcpRpc -Times 0
     }
 }
 
@@ -245,11 +340,12 @@ Describe 'Copilot preview activation' {
         $script:Config = @{}
         foreach ($name in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP',
             'AZURE_LOCATION', 'AZURE_AI_PROJECT_ENDPOINT', 'AZURE_AI_PROJECT_RESOURCE_ID',
-            'AZURE_AI_ACCOUNT_NAME', 'MODEL_DEPLOYMENT_NAME', 'KNOWLEDGE_BASE_MCP_ENDPOINT',
+            'AZURE_AI_ACCOUNT_NAME', 'MODEL_DEPLOYMENT_NAME', 'COPILOT_MODEL_DEPLOYMENT_NAME', 'KNOWLEDGE_BASE_MCP_ENDPOINT',
             'SUPPORT_CALLS_MCP_ENDPOINT',
             'CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID')) {
             $script:Config[$name] = 'test-value'
         }
+        $script:Config.COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat-test'
         Mock Sync-Skills {}
         Mock Get-AgentDefinition { @{ name = 'lab5-support-agent-copilot'; definition = @{} } }
         $script:LookupCount = 0
@@ -280,6 +376,16 @@ Describe 'Copilot preview activation' {
             $Arguments[2] -eq 'FOUNDRY_PROJECT_ENDPOINT' -and $Arguments[3] -eq $script:Config.AZURE_AI_PROJECT_ENDPOINT
         }
         $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS | Should -Be 'original-value'
+    }
+
+    It 'binds all Copilot model aliases to its separate deployment' {
+        Deploy-Copilot $script:Config
+        foreach ($name in @('COPILOT_MODEL_DEPLOYMENT_NAME', 'CALCULATOR_MODEL_DEPLOYMENT_NAME', 'AZURE_AI_MODEL_DEPLOYMENT_NAME')) {
+            Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
+                $Arguments[0] -eq 'env' -and $Arguments[1] -eq 'set' -and
+                $Arguments[2] -eq $name -and $Arguments[3] -eq 'bootcamp-chat-test'
+            }
+        }
     }
 
     It 'restores the preview setting if publication fails' {

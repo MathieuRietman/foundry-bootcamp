@@ -40,8 +40,15 @@ try {
         '{"id":"A1","query":"Propose a write; I have NOT approved.","context":"PRIVATE REFERENCE","ground_truth":"PRIVATE ANSWER"}'
     ) | Set-Content -LiteralPath $fixture
 
+    & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -SupportVersion 10
+    Assert-Traffic ($global:lab05TrafficCalls.Count -eq 4) 'Default traffic must send only two support turns and two support dataset requests.'
+    foreach ($call in $global:lab05TrafficCalls) {
+        Assert-Traffic ($call[3] -eq 'lab5-support-agent') 'Default traffic must never invoke Copilot.'
+    }
+    $global:lab05TrafficCalls.Clear()
+
     & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -Rounds 2 -IntervalSeconds 0 `
-        -SupportVersion 10 -CopilotVersion 2
+        -SupportVersion 10 -CopilotVersion 2 -IncludeCopilot
     $calls = $global:lab05TrafficCalls
     Assert-Traffic ($calls.Count -eq 8) 'Expected four initial turns and four support-only dataset requests.'
     for ($i = 0; $i -lt $calls.Count; $i++) {
@@ -80,14 +87,14 @@ try {
 
     $global:lab05TrafficFailAt = 2
     $failed = $false
-    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot }
     catch { $failed = $_.Exception.Message -match 'No retry was attempted' }
     Assert-Traffic ($failed -and $calls.Count -eq 2) 'CLI failure must stop immediately without retry.'
 
     $calls.Clear()
     $global:lab05TrafficFailAt = 0
     $global:lab05TrafficErrors = @{ 5 = 'Error code: 429 - token rate limit exceeded'; 6 = 'Too Many Requests' }
-    $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 6>&1 | Out-String
+    $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot 6>&1 | Out-String
     Assert-Traffic ($calls.Count -eq 8) 'Two 429 failures must add only two attempts.'
     Assert-Traffic (($calls[4] -join '|') -eq ($calls[5] -join '|') -and
         ($calls[5] -join '|') -eq ($calls[6] -join '|')) 'Retry must preserve the failed question and agent arguments.'
@@ -102,7 +109,7 @@ try {
         6 = '{"status":"failed","error":{"code":"rate_limit_exceeded"}}'
         7 = 'An ordinary answer mentioning HTTP 429.'
     }
-    $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 6>&1 | Out-String
+    $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot 6>&1 | Out-String
     Assert-Traffic ($calls.Count -eq 7 -and $global:lab05TrafficSleeps.Count -eq 1) 'A returned quota error must retry, but a successful answer mentioning 429 must not.'
     Assert-Traffic ($output -match 'Completed dataset requests: 2 \| 429 responses: 1') 'A failed returned response must not be counted as successful.'
     $global:lab05TrafficResponses = @{}
@@ -111,7 +118,7 @@ try {
     $global:lab05TrafficSleeps.Clear()
     $global:lab05TrafficResponses = @{ 5 = '{"object":"response","status":"failed","error":{"code":"server_error"}}' }
     $failed = $false
-    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot }
     catch { $failed = $_.Exception.Message -match 'server_error.*No retry was attempted' }
     Assert-Traffic ($failed -and $calls.Count -eq 5 -and $global:lab05TrafficSleeps.Count -eq 0) 'Unrelated returned failures must stop without retry.'
     $global:lab05TrafficResponses = @{}
@@ -120,7 +127,7 @@ try {
     $global:lab05TrafficSleeps.Clear()
     $global:lab05TrafficErrors = @{ 5 = 'HTTP 429'; 6 = 'HTTP 429'; 7 = 'HTTP 429'; 8 = 'HTTP 429' }
     $failed = $false
-    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot }
     catch { $failed = $_.Exception.Message -match 'Retry limit reached' }
     Assert-Traffic ($failed -and $calls.Count -eq 8 -and $global:lab05TrafficSleeps.Count -eq 3) 'Persistent 429 must stop after three retries, not continue to the next case.'
 
@@ -128,14 +135,14 @@ try {
     $global:lab05TrafficSleeps.Clear()
     $global:lab05TrafficErrors = @{ 1 = 'HTTP 429' }
     $failed = $false
-    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot }
     catch { $failed = $_.Exception.Message -match 'No retry was attempted' }
     Assert-Traffic ($failed -and $calls.Count -eq 1 -and $global:lab05TrafficSleeps.Count -eq 0) 'Initial two-turn tests must still not retry.'
 
     $calls.Clear()
     $global:lab05TrafficErrors = @{ 5 = 'HTTP 503' }
     $failed = $false
-    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 -IncludeCopilot }
     catch { $failed = $_.Exception.Message -match 'No retry was attempted' }
     Assert-Traffic ($failed -and $calls.Count -eq 5 -and $global:lab05TrafficSleeps.Count -eq 0) 'Dataset errors other than rate limits must not retry.'
 

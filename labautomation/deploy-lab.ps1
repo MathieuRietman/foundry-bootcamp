@@ -218,7 +218,7 @@ $requiredOutputs = @(
 if ($enableLab5) {
     $requiredOutputs += @('Lab5ProjectEndpoint', 'Lab5ProjectResourceId', 'Lab5FunctionAppName',
         'Lab5FunctionAppResourceId', 'Lab5CallsMcpEndpoint', 'Lab5KnowledgeMcpEndpoint',
-        'FoundryAccountName', 'StorageAccountResourceId')
+        'FoundryAccountName', 'StorageAccountResourceId', 'Lab5CopilotChatDeploymentName')
 }
 foreach ($key in $requiredOutputs) {
     if (-not $coreDeployment.Outputs.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($coreDeployment.Outputs[$key])) {
@@ -261,7 +261,8 @@ if ($enableLab5) {
         -Outputs $lab5Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
     if ($lab5Values -isnot [hashtable]) { throw 'Lab5 provisioning returned no verified outputs. No credentials were published.' }
     foreach ($key in @('Lab5SupportAgentName', 'Lab5SupportAgentVersion', 'Lab5CopilotAgentName',
-        'Lab5CopilotAgentVersion', 'Lab5KbIndexName', 'Lab5PolicyIndexName',
+        'Lab5CopilotAgentVersion', 'Lab5CopilotChatDeploymentName', 'Lab5ToolboxName', 'Lab5ToolboxVersion',
+        'Lab5ToolboxMcpEndpoint', 'Lab5KbIndexName', 'Lab5PolicyIndexName',
         'Lab5FunctionAppName', 'Lab5KnowledgeMcpEndpoint', 'Lab5CallsMcpEndpoint',
         'Lab5SupportEvaluationId', 'Lab5SupportEvaluationRuleId',
         'Lab5CopilotEvaluationStatus', 'Lab5EvaluationJudgeDeploymentName')) {
