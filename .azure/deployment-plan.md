@@ -585,7 +585,14 @@ the evaluation/hook tests, seven notebook tests, CLI traffic regressions, Ruff
 and content-pack validation.
 
 The policy-enhanced model updates were initially denied by the approved-models
-policy. The full rerun is pending the documented minimum 15-minute propagation
-window after correcting the publisher; Deny remains enabled. Do not treat this
-pending rerun as a completed full deployment or disable the policies to bypass
-their checks.
+policy. After the documented minimum 15-minute propagation window for the
+corrected publisher, the entire repository deployment succeeded, including all
+opt-in knowledge/MCP/seed/skill checks. Final ARM readback reports Succeeded and
+both exact assignments remain Deny / Default. No policy was disabled, no
+asset-ID exception was added, and existing resources, participant records and
+all four model definitions/capacities were preserved.
+
+The support evaluation ID, enabled rule, ordinary v2, Copilot v3 and toolbox v1
+were reused. Consolidated source was published as 88f4094 in PR 3; this final
+verification record completes its draft verification gate. At least one
+approving review remains required before merge.
