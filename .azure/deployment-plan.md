@@ -1,6 +1,6 @@
 # Azure Deployment Plan
 
-Status: Deployed
+Status: Approved (lab5 extension; original core remains deployed)
 Generated: 2026-11-29
 
 ## 1. Goal
@@ -162,3 +162,59 @@ Endpoints:
 - Search: https://srch-inwttxonoxogo.search.windows.net
 - Clock MCP: https://mcp-time-inwttxonoxogo.icymoss-e19bd113.swedencentral.azurecontainerapps.io/mcp
 - Embedding account API: https://foundry-sir-prompts-a-lot-inwttxonoxogo.openai.azure.com/openai/v1/
+
+## 11. Lab5 Extension Planning
+
+Requested: add one lab5 project to the existing primary Foundry account, two
+support agents, the two local lab5 datasets in existing Storage and Search,
+knowledge sources/base, a lab5-support-calls Function with seed data and MCP
+configuration matching the example implementation.
+
+Reuse existing RG, Foundry account/models, Storage, Search and monitoring.
+Preserve bootcamp projects, existing indexes and participant work.
+Do not rerun the original core or change any existing resource SKU.
+Example source: foundry-bootcamp-2026-operate-integrate, revision f6e4f70.
+Confirmed names: lab5-support-agent and lab5-support-agent-copilot, project lab5.
+User requested integration into deploy-lab.ps1 and one foundry-core.bicep rather
+than a standalone deployment script.
+Validation proof above applies to the original core only, not this extension.
+Code changes require a branch, PR and an approving review before merging.
+
+### Approved Extension Design
+
+User explicitly approved this integrated design and its costs.
+
+- Extend the same core template with the lab5 project and serialized parent-account
+  dependencies, lab5 telemetry/knowledge connections and resource-scoped identities.
+- Reuse the existing Storage account for private knowledge-kb/knowledge-policies
+  containers, call-records seed blobs, SupportCalls Table, and Function host/deployments.
+  Reuse the existing public Entra-only Search and existing 10-unit model deployments.
+- Add one uniquely suffixed lab5-support-calls Linux Python 3.13 Flex Consumption
+  Function and FC1 plan. No new Storage, Search, model, registry or network resource.
+- The existing Storage endpoint remains public and Entra-only; unlike the example's
+  separate private Function/Table accounts, this addition must not disable the shared
+  endpoint or break baseline indexing. The Function MCP endpoint uses a system key
+  held only in Azure/Foundry configuration, never in participant outputs.
+- Package the local 17 KB articles, archived KB variant, five policies, their license,
+  and 40 synthetic calls. Preserve existing blobs and Table records on reruns.
+- Native Blob knowledge sources create separate 1536-vector KB/policy indexes and
+  a lab5-prefixed support-knowledge base. A separate call-records index exposes the
+  seed snapshot; history/CRUD remains authoritative in Table via MCP, not policy
+  knowledge. Golden support-call-tests.jsonl is excluded from ingestion.
+- The existing PowerShell hook provisions data-plane knowledge and Function code
+  after ARM. Bicep cannot directly deploy Search data-plane indexes or agent/skill
+  versions; keep those steps in an internal PowerShell helper called by the hook.
+- Publish/reuse three immutable service-desk skills and deploy both agent definitions,
+  retaining the example's Microsoft Copilot harness and code interpreter.
+  Read tools do not require approval; create/update/delete always require approval.
+- Do not enable recurring evaluations or seed-triggered paid agent traffic. Run only
+  bounded read-only deployment smoke checks.
+
+### Extension Capacity
+
+Microsoft.Web is registered. Regional Flex Consumption usage is zero with a
+360-core quota. One 2-GB instance uses about 1 core; maximum 40 instances fits.
+Existing Storage, Search and model quotas were validated for the core; this
+extension consumes no additional account/service or model-deployment capacity.
+Native Search knowledge sources may incur ingestion/embedding/query costs.
+The existing Search has ample index object capacity (Serverless 10000 indexes).
