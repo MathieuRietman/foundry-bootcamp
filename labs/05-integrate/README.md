@@ -47,29 +47,44 @@ not yet been verified end to end in the participant environment.
 
 ### 1. Open the lab and sign in
 
-In VS Code, open the extracted Student ZIP folder. Open a **PowerShell**
-terminal and change to `labs\05-integrate` from the ZIP root:
+In VS Code, open the extracted Student ZIP folder. Open a **PowerShell 7**
+terminal (`pwsh`, not Windows PowerShell 5.1). All terminal commands below run
+in that same terminal. Azure CLI (`az`), uv and azd are command-line programs
+called from PowerShell; you do not need a separate shell or the Azure
+PowerShell `Az` modules.
+
+**Only from the ZIP/repository root**, enter the lab folder:
 
 ```powershell
-Set-Location .\labs\05-integrate
-az login --tenant <participant-tenant-id> --use-device-code
-az account set --subscription <participant-subscription-id>
+cd .\labs\05-integrate
+```
+
+**Already in `labs\05-integrate`? Skip `cd`.** Running it again would look for
+the nonexistent nested folder `labs\05-integrate\labs\05-integrate`.
+The remaining commands assume you are in the lab folder.
+
+Replace the quoted placeholders with your organizer-provided IDs, then sign in:
+
+```powershell
+az login --tenant "<participant-tenant-id>" --use-device-code
+az account set --subscription "<participant-subscription-id>"
 az account show --query "{tenant:tenantId,subscription:id}" --output table
 ```
 
-Replace all angle-bracket placeholders before running a command. Confirm that
-the portal is signed into the same tenant and subscription.
+If a command reports an error, resolve it before running the next command.
+Confirm that the output and portal show the same tenant and subscription.
+`az account set` selects the Azure CLI subscription, not `Get-AzContext`.
 
 ### 2. Set the project endpoint
 
-Create `.env` only if it does not already exist:
+Open the lab's `.env` in VS Code:
 
 ```powershell
-if (-not (Test-Path .\.env)) {
-    Copy-Item .\.env.example .\.env
-}
 code .\.env
 ```
+
+If it does not exist, create and save it with the setting below. Use
+`.env.example` as a reference; do not overwrite an existing `.env`.
 
 Set `AZURE_AI_PROJECT_ENDPOINT` to the endpoint copied from the lab 5 project's
 overview, for example:
@@ -105,7 +120,7 @@ environment from another folder. Keep the default `ROUNDS = 1` and
 
 ```powershell
 azd extension install microsoft.foundry
-azd auth login --tenant-id <participant-tenant-id> --use-device-code
+azd auth login --tenant-id "<participant-tenant-id>" --use-device-code
 .\generate-traffic.ps1 -DryRun
 ```
 
