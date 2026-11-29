@@ -8,6 +8,8 @@ dependencies = [
     "azure-identity>=1.27.0",
     "ipykernel>=7.4.0",
     "python-dotenv>=1.2.4",
+    "microsoft-agents-authentication-msal>=1.9,<2",
+    "microsoft-agents-hosting-aiohttp>=1.9,<2",
 ]
 
 [tool.ruff]

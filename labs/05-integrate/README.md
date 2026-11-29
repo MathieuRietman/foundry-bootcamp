@@ -18,10 +18,11 @@ models across your subscription.
   from the organizer. Use the lab 5 project, not a different project's endpoint.
 - PowerShell 7, [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli),
   a browser and network access to Azure and [Foundry](https://ai.azure.com/).
-- For the notebook: [Python 3.12+](https://www.python.org/downloads/),
-  [uv](https://docs.astral.sh/uv/getting-started/installation/),
-  [VS Code](https://code.visualstudio.com/), and its **Python** and **Jupyter**
-  extensions. The PowerShell alternative does not need Python or Jupyter.
+- For the notebook or local demo app: [Python 3.12+](https://www.python.org/downloads/)
+  and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+  The notebook also needs [VS Code](https://code.visualstudio.com/) and its
+  **Python** and **Jupyter** extensions. The PowerShell alternative does not
+  need Python or Jupyter.
 - For the PowerShell alternative:
   [Azure Developer CLI (azd) 1.38+](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
   with the `microsoft.foundry` extension.
@@ -40,7 +41,8 @@ models across your subscription.
   evaluation. A missing support-agent rule is a deployment problem, not a passing
   score. The **Copilot managed harness does not support evaluation rules**;
   its traffic, conversations, traces, monitoring and costs remain available.
-- **Costs:** both traffic routes make paid model/tool requests. Existing
+- **Costs:** all traffic routes, including questions sent from the demo app,
+  make paid model/tool requests. Existing
   continuous evaluation can add judge calls. Search, tool services and telemetry
   can have separate charges. Custom evaluation, dataset generation and
   optimization also incur charges. Start with one round and run **one** traffic
@@ -71,10 +73,10 @@ in that same terminal. Azure CLI (`az`), uv and azd are command-line programs
 called from PowerShell; you do not need a separate shell or the Azure
 PowerShell `Az` modules.
 
-The notebook route needs the root `pyproject.toml` and `uv.lock`. MicroHack's
+The notebook and demo-app routes need the root `pyproject.toml` and `uv.lock`. MicroHack's
 Student ZIP omits root files: use the full repository checkout, or ask the
 organizer to supply those two files. The PowerShell route also works from the
-extracted Student ZIP without Python dependencies. Start both routes at the
+extracted Student ZIP without Python dependencies. Start setup at the
 ZIP/repository root.
 
 Replace the quoted placeholders with your organizer-provided IDs, then sign in:
@@ -111,6 +113,17 @@ AZURE_AI_PROJECT_ENDPOINT=https://<foundry-resource>.services.ai.azure.com/api/p
 Use your actual endpoint, not the example. The traffic tools only need this
 setting from `.env`; authentication uses Entra login. Do not add tokens,
 passwords or API keys, and do not commit `.env`.
+
+The local `demo-app\app.py` also loads `labs\05-integrate\.env`, regardless
+of the terminal's working directory. Existing process environment variables
+take precedence over the file.
+In local mode it starts on `PORT` (default **8080**) and tries consecutive
+ports if one is already in use. Open the URL printed at startup. Cloud mode
+keeps its configured port and fails if it is unavailable.
+The demo app retries HTTP 429 rate limits up to three times per API operation.
+It honors `Retry-After` / `retry-after-ms`, or uses exponential back-off with
+jitter when no valid delay is supplied. A requested wait above 60 seconds is
+reported without retrying early. Other API errors are not retried.
 
 ### 3. Prepare one traffic route
 
@@ -156,6 +169,79 @@ their remote endpoints. No local agent server, `azure.yaml`, selected azd
 environment or redeployment is required. See the
 [Remote agent invocation](https://learn.microsoft.com/azure/foundry/agents/how-to/invoke-hosted-agent).
 
+**Route C - Local demo app (browser integration).** Use this instead of a full
+dataset run when you want to test how an application calls the prepared agents.
+Complete sign-in and endpoint setup above; no new agent deployment, azd
+environment or API key is required.
+
+1. In `labs\05-integrate\.env`, set the exact saved versions supplied by the
+   organizer or shown in **Build > Agents**. Replace the version placeholders
+   below with numeric versions; the app pins versions and does **not**
+   automatically select the newest one.
+
+   ```dotenv
+   AGENT_LAB5_SUPPORT_AGENT_NAME=lab5-support-agent
+   AGENT_LAB5_SUPPORT_AGENT_VERSION=<saved-support-version>
+   AGENT_LAB5_SUPPORT_AGENT_COPILOT_NAME=lab5-support-agent-copilot
+   AGENT_LAB5_SUPPORT_AGENT_COPILOT_VERSION=<saved-copilot-version>
+   ```
+
+   If `AZURE_TENANT_ID` or `AZURE_SUBSCRIPTION_ID` is present, use the actual
+   organizer-provided ID, not a `YOUR_...` placeholder. Keep local mode
+   (`DEMO_AUTH_MODE=local`, the default) and leave `M365_ENABLED` unset or
+   `false`. This exercise does not configure cloud hosting or Microsoft 365.
+
+2. Return to the **repository root**. If the terminal is still in
+   `labs\05-integrate`, first run `Set-Location ..\..`; do not repeat this if
+   you are already at the root. Install the root dependencies and start:
+
+   ```powershell
+   uv sync
+   uv run .\labs\05-integrate\demo-app\app.py
+   ```
+
+   Leave this terminal running. Open the printed URL, normally
+   **http://127.0.0.1:8080**. If that port is occupied, use the next available
+   port printed by the app. Local mode listens on loopback only.
+
+3. Confirm **Local Azure sign-in**, select **alex** under **Demo caller**
+   (`demo-alex`) and **Support agent** under **Assisting agent**. Check the
+   displayed agent name and saved version. Click **Real call history**, then
+   **Ask agent**. Wait for the answer; do not repeatedly click or refresh.
+   Confirm status **completed**, real call IDs/statuses and a **Response ID**.
+   Expand **View actual tool and source data** to verify the tool result,
+   rather than trusting the answer text alone.
+
+4. Without resetting, ask:
+
+   ```text
+   Now read CALL-1002 for the same caller. What is its stored resolution?
+   Do not change any records.
+   ```
+
+   Record both response IDs. The app keeps the selected caller's agent
+   conversation across turns. Select **New conversation** or change caller
+   to reset it; the selected demo caller is not the signed-in employee's identity.
+   Switch to **Copilot agent (preview)** and repeat one history question.
+   Confirm its pinned version and inspect its actual tool data separately.
+   Never approve a proposed create, update or delete.
+
+5. Open the same lab 5 project's **Build > Agents > Traces** in Foundry.
+   Match the recorded response IDs and time range to the selected agent/version.
+   Open the trace to find the conversation ID and confirm that the two support
+   turns share it. Compare input, output and read-tool spans with the app.
+   Continue the monitoring/evaluation walkthrough below. The app calls existing
+   Foundry agents through the server-side SDK: the standard agent uses the
+   project endpoint, while Copilot uses its agent endpoint. Browser requests
+   go to the local app; no Azure access token is exposed to the browser.
+   Copilot's lack of recurring evaluation scores remains an expected limitation.
+
+6. Stop the local app with **Ctrl+C** in its terminal when you have enough
+   evidence. App startup alone does not prove Azure access or successful
+   integration: the completed response, real tool result and matching Foundry
+   trace are the integration test. Each **Ask agent** generates paid traffic;
+   this route does not automatically send the six-row dataset.
+
 ## Follow-along (55-60 minutes, plus background job time)
 
 ### 1. Generate traffic first (8 minutes)
@@ -182,8 +268,10 @@ Choose **one** route:
    .\generate-traffic.ps1 -SupportVersion <support-version> `
        -CopilotVersion <copilot-version> -Rounds 1
    ```
+3. **Local app:** use Route C above to start the app and send the interactive
+   history/follow-up tests. Record the response IDs, then continue with step 2.
 
-For the supplied six-row dataset, either route sends **16 agent requests**:
+For the supplied six-row dataset, the notebook or PowerShell route sends **16 agent requests**:
 four initial turns plus twelve dataset requests. The five-second pause applies
 between dataset requests. Only `query` goes to the agent, never `context` or
 `ground_truth`. The write-preparation cases do **not** authorize writes; neither
@@ -492,6 +580,7 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 | Evidence | What to record |
 |---|---|
 | Traffic | Chosen route, start time, two agent versions and completed requests; default workload is 16 requests |
+| App integration (Route C) | Selected synthetic caller, pinned agent/version, completed response IDs, actual read-tool result and matching Foundry conversation/trace |
 | Conversation and trace | One two-turn conversation, its response/trace IDs and a real read-tool result |
 | Safe action boundary | A proposed write or pending approval, without approving or claiming a write |
 | Monitoring | Token usage, latency and run success for the chosen time range |
@@ -509,6 +598,10 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 |---|---|
 | Missing Python module or wrong kernel | Select `<repository-root>\.venv\Scripts\python.exe`; from `labs\05-integrate`, rerun `uv sync --project ..\..`, restart the kernel and run from the top |
 | Missing or example project endpoint | Edit the lab's `.env`; use the lab 5 project overview's endpoint, then rerun setup |
+| Demo app cannot start / missing module | From the repository root, run `uv sync`, then `uv run .\labs\05-integrate\demo-app\app.py`; keep local mode and leave M365 disabled |
+| Demo app opens on a different port | Use the startup URL; local mode tries the next port when 8080 is occupied |
+| Demo app uses the wrong project or version | Check the lab `.env`, its pinned `AGENT_LAB5_...` settings and any overriding process environment variables; restart the app |
+| Demo app reports rate limit / request failure | Inspect the terminal. HTTP 429 retries are bounded; other failures are not replayed. Check status and tool evidence, allow quota to recover, and do not treat an empty or failed answer as success |
 | Agent not found / no saved version | Check project and agent names; ask the organizer to restore prepared assets, not deploy a replacement |
 | Azure CLI or azd 401/403 | Check tenant, subscription and the relevant login; azd has its own login. Ask the organizer to verify access |
 | `azd ai agent` or a flag is unavailable | Install/update azd and its `microsoft.foundry` extension; check `azd ai agent invoke --help` |
