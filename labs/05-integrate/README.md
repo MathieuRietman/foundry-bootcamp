@@ -1,22 +1,372 @@
-# Lab 05: Integrate it
+# Lab 05: Operate and Integrate it
+
+Start with real traffic, then investigate what happened. You run two prepared
+support agents, follow a conversation into its trace, inspect operational
+metrics and continuous evaluation scores, and compare costs. Finally, switch
+from a single project to **Manage > Fleet** to explore projects, agents and
+models across your subscription.
 
 ## Prerequisites
 
-- An organizer-provided participant environment and access to its Foundry project.
-- A workstation with a browser and network access to the Foundry portal.
-- A searchable shared baseline dataset, prepared before the lab.
-- Any additional workstation tooling will be specified with the exercise.
-- No other lab or its outputs are required.
+- Your organizer-provided lab 5 project with `lab5-support-agent` and
+  `lab5-support-agent-copilot`, their saved versions, configured tools,
+  support knowledge through Foundry IQ / Azure AI Search, and seeded synthetic
+  support-call history. No earlier session or deployment is required.
+- The **lab 5 project endpoint**, participant tenant and subscription IDs
+  from the organizer. Use the lab 5 project, not a different project's endpoint.
+- PowerShell 7, [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli),
+  a browser and network access to Azure and [Foundry](https://ai.azure.com/).
+- For the notebook: [Python 3.12+](https://www.python.org/downloads/),
+  [uv](https://docs.astral.sh/uv/getting-started/installation/),
+  [VS Code](https://code.visualstudio.com/), and its **Python** and **Jupyter**
+  extensions. The PowerShell alternative does not need Python or Jupyter.
+- For the PowerShell alternative:
+  [Azure Developer CLI (azd) 1.38+](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
+  with the `microsoft.foundry` extension.
+- **Access:** Foundry User on the Foundry account for agent inference; read
+  access to the connected Application Insights resource and Log Analytics
+  workspace for traces. Subscription-level metrics read access is needed for
+  the full Fleet view. **Cost Management Reader on the subscription** (or an
+  equivalent role) is needed for agent-level and subscription costs; Foundry
+  User alone does not grant cost access. Ask the organizer about missing
+  permissions; do not assign yourself roles or switch to API keys.
+- **Continuous evaluation:** the organizer is expected to have enabled an
+  evaluation rule and configured a judge deployment and the project identity's
+  permissions. You verify that configuration in this lab; neither traffic
+  route enables evaluation. A missing rule is not a passing score.
+- **Costs:** both traffic routes make paid model/tool requests. Existing
+  continuous evaluation can add judge calls. Search, tool services and telemetry
+  can have separate charges. Start with one round and run **one** traffic route.
+
+These steps use **Foundry (new)**. Turn on **New Foundry** if the portal offers
+the toggle. Fleet, Operations and cost features are previews, and labels can
+vary. The walkthrough is grounded in current Microsoft documentation; it has
+not yet been verified end to end in the participant environment.
+
+## Quick start
+
+### 1. Open the lab and sign in
+
+In VS Code, open the extracted Student ZIP folder. Open a **PowerShell 7**
+terminal (`pwsh`, not Windows PowerShell 5.1). All terminal commands below run
+in that same terminal. Azure CLI (`az`), uv and azd are command-line programs
+called from PowerShell; you do not need a separate shell or the Azure
+PowerShell `Az` modules.
+
+**Only from the ZIP/repository root**, enter the lab folder:
+
+```powershell
+cd .\labs\05-integrate
+```
+
+**Already in `labs\05-integrate`? Skip `cd`.** Running it again would look for
+the nonexistent nested folder `labs\05-integrate\labs\05-integrate`.
+The remaining commands assume you are in the lab folder.
+
+Replace the quoted placeholders with your organizer-provided IDs, then sign in:
+
+```powershell
+az login --tenant "<participant-tenant-id>" --use-device-code
+az account set --subscription "<participant-subscription-id>"
+az account show --query "{tenant:tenantId,subscription:id}" --output table
+```
+
+If a command reports an error, resolve it before running the next command.
+Confirm that the output and portal show the same tenant and subscription.
+`az account set` selects the Azure CLI subscription, not `Get-AzContext`.
+
+### 2. Set the project endpoint
+
+Open the lab's `.env` in VS Code:
+
+```powershell
+code .\.env
+```
+
+If it does not exist, create and save it with the setting below. Use
+`.env.example` as a reference; do not overwrite an existing `.env`.
+
+Set `AZURE_AI_PROJECT_ENDPOINT` to the endpoint copied from the lab 5 project's
+overview, for example:
+
+```dotenv
+AZURE_AI_PROJECT_ENDPOINT=https://<foundry-resource>.services.ai.azure.com/api/projects/lab5
+```
+
+Use your actual endpoint, not the example. The traffic tools only need this
+setting from `.env`; authentication uses Entra login. Do not add tokens,
+passwords or API keys, and do not commit `.env`.
+
+### 3. Prepare one traffic route
+
+**Route A - Jupyter notebook (recommended).** In the same lab terminal:
+
+```powershell
+uv sync --project ..\..
+code .\notebooks\00-agent-test-traffic.ipynb
+```
+
+`--project ..\..` selects the ZIP/repository root while keeping your terminal
+in `labs\05-integrate`. This resolves dependencies from the **root
+`pyproject.toml`** and creates or updates **`.venv` at the root**, including the
+Foundry SDK and Jupyter kernel. It creates or updates the root `uv.lock`.
+No global Python installation is modified. If your terminal is already at the
+root, use `uv sync` without `--project`.
+
+In the notebook toolbar, select **Select Kernel > Python Environments** and
+choose **`<repository-root>\.venv\Scripts\python.exe`**, not a `.venv` inside
+the lab folder. Keep the repository root open as your VS Code workspace.
+If it is not listed, refresh the environment list or use
+**Python: Select Interpreter > Enter interpreter path** to select that
+executable, then select it as the notebook kernel. Keep the default `ROUNDS = 1` and
+`INTERVAL_SECONDS = 5`. Continue with step 1 below.
+
+**Route B - PowerShell / azd.** Skip the Python installation and prepare azd:
+
+```powershell
+azd extension install microsoft.foundry
+azd auth login --tenant-id "<participant-tenant-id>" --use-device-code
+.\generate-traffic.ps1 -DryRun
+```
+
+The dry run prints the request plan without sending traffic. Continue with
+step 1 below and run the script without `-DryRun`.
+
+**Why `invoke`, not `run`?** `azd ai agent run` starts local agent code for
+development. This lab uses already deployed Foundry agents, including a
+managed Copilot harness, so the script uses **`azd ai agent invoke`** against
+their remote endpoints. No local agent server, `azure.yaml`, selected azd
+environment or redeployment is required. See the
+[Remote agent invocation](https://learn.microsoft.com/azure/foundry/agents/how-to/invoke-hosted-agent).
 
 ## Follow-along (40-45 minutes)
 
-The steps for integrating an agent will be added when this exercise is authored.
+### 1. Generate traffic first (8 minutes)
+
+Choose **one** route:
+
+1. **Notebook:** select **Run All**. The setup loads `.env`, finds the dataset
+   and selects each agent's newest saved numeric version. The next cells send
+   the first dataset question and a follow-up to each agent, with both turns
+   sharing one conversation per agent. The final cell sends every dataset
+   question to both agents, each in a new conversation.
+2. **PowerShell:** run the following from `labs\05-integrate`:
+
+   ```powershell
+   .\generate-traffic.ps1 -Rounds 1 -IntervalSeconds 5
+   ```
+
+   This sends the same questions in the same order, including both two-turn
+   tests. It uses each remote endpoint's deployed version by default. To pin
+   the same saved versions as the notebook, supply the version numbers you
+   recorded in the portal:
+
+   ```powershell
+   .\generate-traffic.ps1 -SupportVersion <support-version> `
+       -CopilotVersion <copilot-version> -Rounds 1
+   ```
+
+For the supplied six-row dataset, either route sends **16 agent requests**:
+four initial turns plus twelve dataset requests. The five-second pause applies
+between dataset requests. Only `query` goes to the agent, never `context` or
+`ground_truth`. The write-preparation cases do **not** authorize writes; neither
+route sends approval responses.
+
+Record the start time, agent/version, and a **Conversation ID** and **Response
+ID** from the output where available. In azd output, also keep any invocation
+or session identifier; do not confuse it with a Conversation ID. Select **Stop**
+in Jupyter or press **Ctrl+C** in PowerShell to stop new requests. An in-flight
+request can continue server-side. Only the **dataset traffic loop** retries
+429 (Too Many Requests) errors: it prints and counts each rate limit, waits
+60 seconds, and retries the failed request up to three times. Completed
+questions are not replayed. The summary reports completed dataset requests
+and 429 responses separately. Retries can add cloud requests and waiting time.
+Other errors, exhausted retries, and errors in the initial two-turn tests
+still stop immediately.
+
+The notebook uses the project endpoint for the standard agent and an
+agent-specific endpoint for Copilot. The CLI route uses agent-specific
+endpoints for both. They generate the same workload, not identical response
+IDs or necessarily identical evaluation visibility. If a legacy evaluator
+cannot retrieve an agent-endpoint response, use the notebook route and report
+the endpoint limitation rather than a quality failure.
+
+### 2. Inspect the two agents (4 minutes)
+
+1. Open [Foundry](https://ai.azure.com/) and select the **lab 5 project**.
+   Select **Build > Agents**.
+2. Open `lab5-support-agent`. Record its saved version, chat model,
+   instructions and configured tools. Find the connection used for support
+   knowledge and the support-call read/write tools. Do not edit the prepared
+   agent or connection.
+3. Open `lab5-support-agent-copilot` and inspect the same settings. Identify
+   the managed Copilot harness and its configured tools/skills where shown.
+   Compare the configuration; a different harness does not prove better quality.
+4. Confirm that both agents have traffic from your test period. An agent's
+   configured tool is not evidence that a particular request used it.
+
+### 3. Follow a conversation into its trace (6 minutes)
+
+1. Open the standard agent's **Traces** tab. Set the time range to include
+   your test start time and refresh. Allow a few minutes for ingestion; first
+   telemetry can take up to 15 minutes.
+2. Find a printed **Conversation ID**. In **User view**, if offered, inspect
+   the two turns: the follow-up asks about `CALL-1002` without repeating the
+   customer ID. Confirm which customer was carried forward and whether the
+   answer reports the stored resolution without claiming a new action.
+3. Select the **Trace ID** to open execution details. Expand the agent,
+   model and tool spans. Inspect the tool name, arguments, returned evidence,
+   duration and errors. Did the history read actually return the record?
+4. Open a write-preparation case such as A1 or A2. Look for a proposed action
+   or pending approval. An approval request is **not** successful storage.
+   Do not approve create, update or delete during this exploration.
+5. Repeat for Copilot. Compare a matched question's tools, evidence and
+   latency. The dataset traffic uses separate conversations, so unrelated
+   questions should not inherit each other's history.
+
+**Distinguish the IDs:** a Conversation ID groups messages stored by Foundry;
+a Response ID identifies one response; a Trace ID identifies diagnostic
+execution data in Application Insights. A multi-turn conversation can have
+multiple traces. If no separate conversations page is offered, use the
+Conversation ID in the trace list / User view.
+
+### 4. Inspect monitoring and continuous evaluation (6 minutes)
+
+1. On the agent, select **Monitor**. Set the same time range as your traces.
+   Review **token usage**, **latency** and **run success rate**. Open a
+   failed or slow run's trace where available. Successful execution is not
+   the same as a correct answer.
+2. Select the **gear icon / Monitor settings**. Under **Recurring
+   evaluations**, find the organizer's rule. Confirm that it is enabled and
+   inspect whether its trigger is **continuous** or **scheduled**, its target,
+   evaluator names, judge deployment, sampling and limits where shown.
+   Record the actual settings; do not assume that every request is graded.
+   Do not toggle or create rules on shared assets.
+3. Return to **Monitor** and find the evaluation charts. Open the linked
+   evaluation run, or go to the project's **Evaluations** page. Inspect the
+   status, evaluator score, graded response and reason for one sampled case.
+   If coherence or fluency is configured, explain what that score measures;
+   it does not establish policy correctness or safe tool use.
+4. Compare the judged response with its trace. Record invocation failures,
+   skipped evaluations and missing scores separately from judge **Fail**.
+   A chart with no samples is not a zero score or a pass.
+5. Check Copilot separately. A rule on one agent does not automatically
+   cover the other. If the rule is absent, disabled, scheduled for later or
+   has no eligible samples yet, record that and ask the organizer. Continue
+   the portal tour rather than repeatedly generating paid traffic.
+
+See [Agent Monitoring Dashboard](https://learn.microsoft.com/azure/foundry/observability/how-to/how-to-monitor-agents-dashboard)
+and [Continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation).
+
+### 5. Compare project and agent costs (5 minutes)
+
+1. In **Build**, open the project's **Monitor > Cost** tab, or select
+   **View cost dashboard** from the overview's **Estimated cost** card.
+2. Select **7D** and check **Last updated**. Read **Latest billed cost**,
+   **Month-end forecast**, **Project budget**, **Total token usage** and
+   **Cost per successful run** where available.
+3. In **Cost by agent**, locate both support agents. Compare **Estimated
+   token cost**, **Invocations**, **Cost per successful run** and **Model
+   deployments**. Switch to **Token usage** and back to **Estimated cost**.
+4. Select an agent's name to open its **Monitor > Cost** view. Review
+   **Agent cost**, **Model token usage**, **Agent runs** and **Average Agent
+   Cost / run**. In **Agent cost breakdown**, switch between cost, tokens
+   and runs. In **Deployment cost breakdown**, inspect the contributing
+   model deployments and versions.
+5. Compare cost with quality and latency, not cost alone. An agent's cost
+   covers its attributed model calls across versions, **not** all Search,
+   separately billed tools, hosted compute or dependent resources.
+
+**Costs lag usage by 8-24 hours.** This session's requests may already have
+tokens and traces but no cost yet. Use earlier prepared traffic for the cost
+tour; record unavailable values as **pending** or **no access**, not zero.
+Agent attribution in billing data starts in November 2026; earlier or
+unattributed model usage can appear as **Non-agent requests**. A forecast or
+current-month estimate is not a finalized invoice.
+
+See [Project, agent and model costs](https://learn.microsoft.com/azure/foundry/how-to/view-project-costs).
+
+### 6. Zoom out to Manage > Fleet (5 minutes)
+
+1. Select **Manage** in the upper-right navigation, then **Fleet** in the
+   left pane. Select the participant **Subscription**, initially filter to
+   the lab's **Resource group / Project**, and choose **7D**.
+2. Read **In current scope**, **Activity**, **Consumption**, **Estimated
+   cost** and **Assets with policy violations**. Hover over changes to
+   understand the comparison period. Missing policy data does not mean
+   compliance, and low traffic does not prove health.
+3. Scroll to **Assets in this scope**. Explore **Projects**, **Agents** and
+   **Models**. Search for `lab5-support-agent`, sort a column, and inspect
+   project, invocations, token usage, errors, cost and cost trend.
+4. Clear the **Project** filter and widen the resource-group scope if your
+   access permits it. Locate any projects and agents from earlier sessions.
+   They appear only if they still exist, are supported and are accessible
+   within this subscription. Earlier sessions are optional, not prerequisites;
+   classic agents and Azure OpenAI assistants are not supported in this inventory.
+5. In **Highest error incidents**, **Highest agent run latency** and **Top
+   cost increases**, select an asset to investigate. Open a lab 5 agent's
+   **Traces** and reconnect the fleet-level observation to your conversation.
+
+See [Monitor your agent fleet](https://learn.microsoft.com/azure/foundry/control-plane/monitor-fleet)
+and [Manage agents at scale](https://learn.microsoft.com/azure/foundry/control-plane/how-to-manage-agents).
+
+### 7. Explore Operations and the new cost controls (5 minutes)
+
+1. From Fleet select **See Operations**, which preserves the date range,
+   or open **Manage > Operations**. Keep the same subscription/project scope.
+   Review agent runs, model requests, tool calls and tokens. Switch the
+   chart between **Invocations**, **Tokens**, **Errors** and **Latency**.
+   Inspect **Assets with invocations** and **Agent quality metrics** if the
+   recurring evaluation has produced results. Operations shows usage, not cost.
+2. Open **Manage > Cost > Overview** with matching filters and dates.
+   Review **Estimated cost**, **Month-end forecast**, **Spend breakdown**
+   and **Highest spend assets**. Distinguish **Agent cost** from **Direct
+   model cost**.
+3. Scroll to the cost table and change **Group by** from **Project** to
+   **Agent**, then **Model**. Compare the same lab 5 agents. Open a high-spend
+   asset to return to its project-level details. If useful, use **Download
+   CSV**; the export follows the current filters and grouping.
+4. Open the **Cost Control** tab. Inspect any existing controls, their scope,
+   reset period, budget and configured action. Do not create or modify
+   shared budgets, alerts or blocking controls. No configured control means
+   there is no demonstrated spending guardrail, not unlimited free usage.
+5. Open **Manage > Govern** from Fleet's policy card if available. Inspect
+   reported policy impact without changing policies. Cost controls, policy
+   compliance, execution success and evaluation scores answer different questions.
+
+See [Operations](https://learn.microsoft.com/azure/foundry/control-plane/monitor-operations)
+and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-subscription-costs).
 
 ## Checkpoints
 
-The observable outcomes for this lab will be added with the exercise.
+| Evidence | What to record |
+|---|---|
+| Traffic | Chosen route, start time, two agent versions and completed requests; default workload is 16 requests |
+| Conversation and trace | One two-turn conversation, its response/trace IDs and a real read-tool result |
+| Safe action boundary | A proposed write or pending approval, without approving or claiming a write |
+| Monitoring | Token usage, latency and run success for the chosen time range |
+| Evaluation | Enabled rule and trigger, sampled score and reason, or the precise reason results are unavailable |
+| Costs | One agent's model-cost breakdown, currency, period and update time, or pending / no-access status |
+| Fleet | Lab 5 assets across Projects / Agents / Models and any accessible earlier assets |
+| Manage | Matching Operations and Cost scope; existing cost controls and policy status, without changing them |
 
 ## Troubleshooting
 
-Troubleshooting and recovery guidance will be added with the exercise. Contact
-the organizer if your participant environment or access is unavailable.
+| Symptom | Action |
+|---|---|
+| Missing Python module or wrong kernel | Select `<repository-root>\.venv\Scripts\python.exe`; from `labs\05-integrate`, rerun `uv sync --project ..\..`, restart the kernel and run from the top |
+| Missing or example project endpoint | Edit the lab's `.env`; use the lab 5 project overview's endpoint, then rerun setup |
+| Agent not found / no saved version | Check project and agent names; ask the organizer to restore prepared assets, not deploy a replacement |
+| Azure CLI or azd 401/403 | Check tenant, subscription and the relevant login; azd has its own login. Ask the organizer to verify access |
+| `azd ai agent` or a flag is unavailable | Install/update azd and its `microsoft.foundry` extension; check `azd ai agent invoke --help` |
+| Pending tool approval | Inspect it but do not approve. Subsequent dataset questions use fresh conversations |
+| 429 Too Many Requests / token rate limit | The dataset loop waits 60 seconds and retries up to three times. If exhausted, stop and allow the deployment quota to recover; use a longer interval for a later run rather than immediately rerunning everything |
+| Empty traces or metrics | Check time range, allow up to 15 minutes, then verify Application Insights / Log Analytics connection and read access with the organizer |
+| No evaluation score | Check enabled rule, target, trigger, sampling, limits and judge permissions; distinguish no sample / invocation error from a judge Fail |
+| Legacy evaluator cannot read a CLI response | Use the notebook's standard-agent project endpoint route; report Copilot/agent-endpoint compatibility separately |
+| Cost is blank or lower than expected | Allow 8-24 hours, expand the range, check attribution and subscription-level Cost Management read access |
+| Earlier project or agent is missing from Fleet | Check subscription, resource-group/project filters, supported asset type and permissions; it may have been deleted |
+
+Do not run `azd up`, redeploy agents, approve writes or change shared evaluation
+rules during this tour. Stop traffic when you have enough evidence; the
+organizer owns cleanup and ongoing evaluation costs.
