@@ -43,10 +43,10 @@ try {
     & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -Rounds 2 -IntervalSeconds 0 `
         -SupportVersion 10 -CopilotVersion 2
     $calls = $global:lab05TrafficCalls
-    Assert-Traffic ($calls.Count -eq 12) 'Expected four initial turns and eight dataset requests.'
+    Assert-Traffic ($calls.Count -eq 8) 'Expected four initial turns and four support-only dataset requests.'
     for ($i = 0; $i -lt $calls.Count; $i++) {
         $call = $calls[$i]
-        $agent = if ($i -lt 2 -or ($i -ge 4 -and $i % 2 -eq 0)) { 'lab5-support-agent' } else { 'lab5-support-agent-copilot' }
+        $agent = if ($i -notin 2, 3) { 'lab5-support-agent' } else { 'lab5-support-agent-copilot' }
         Assert-Traffic ($call[0..3] -join ' ' -eq "ai agent invoke $agent") 'Wrong command or agent order.'
         Assert-Traffic ($call[$call.IndexOf('--agent-endpoint') + 1] -eq "$endpoint/agents/$agent/endpoint/protocols/openai/responses?api-version=v1") 'Wrong remote endpoint.'
         Assert-Traffic ($call -contains '--no-prompt' -and $call -notcontains '--local') 'Invocation must be noninteractive and remote.'
@@ -58,8 +58,8 @@ try {
     }
     Assert-Traffic ($calls[0][4] -eq $calls[2][4]) 'Both agents must receive the same initial question.'
     Assert-Traffic ($calls[1][4] -eq $calls[3][4] -and $calls[1][4] -match 'CALL-1002') 'Both agents must receive the same follow-up.'
-    Assert-Traffic (($calls[4..11] | ForEach-Object { $_[4] }) -join '|' -eq
-        'Read customer history.|Read customer history.|Propose a write; I have NOT approved.|Propose a write; I have NOT approved.|Read customer history.|Read customer history.|Propose a write; I have NOT approved.|Propose a write; I have NOT approved.') 'Wrong dataset query order.'
+    Assert-Traffic (($calls[4..7] | ForEach-Object { $_[4] }) -join '|' -eq
+        'Read customer history.|Propose a write; I have NOT approved.|Read customer history.|Propose a write; I have NOT approved.') 'Wrong dataset query order.'
 
     $calls.Clear()
     & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -DryRun
@@ -88,23 +88,23 @@ try {
     $global:lab05TrafficFailAt = 0
     $global:lab05TrafficErrors = @{ 5 = 'Error code: 429 - token rate limit exceeded'; 6 = 'Too Many Requests' }
     $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 6>&1 | Out-String
-    Assert-Traffic ($calls.Count -eq 10) 'Two 429 failures must add only two attempts.'
+    Assert-Traffic ($calls.Count -eq 8) 'Two 429 failures must add only two attempts.'
     Assert-Traffic (($calls[4] -join '|') -eq ($calls[5] -join '|') -and
         ($calls[5] -join '|') -eq ($calls[6] -join '|')) 'Retry must preserve the failed question and agent arguments.'
     Assert-Traffic (($global:lab05TrafficSleeps -join ',') -eq '60,60') 'Wait 60 seconds for each 429 before retry.'
-    Assert-Traffic ($output -match 'Completed dataset requests: 4 \| 429 responses: 2') 'Summary must count successes and 429s separately.'
+    Assert-Traffic ($output -match 'Completed dataset requests: 2 \| 429 responses: 2') 'Summary must count successes and 429s separately.'
 
     $calls.Clear()
     $global:lab05TrafficSleeps.Clear()
     $global:lab05TrafficErrors = @{}
     $global:lab05TrafficResponses = @{
         5 = '{"object":"response","status":"failed","error":{"code":"rate_limit_exceeded","message":"Retry later."}}'
-        7 = '{"status":"failed","error":{"code":"rate_limit_exceeded"}}'
-        8 = 'An ordinary answer mentioning HTTP 429.'
+        6 = '{"status":"failed","error":{"code":"rate_limit_exceeded"}}'
+        7 = 'An ordinary answer mentioning HTTP 429.'
     }
     $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 6>&1 | Out-String
-    Assert-Traffic ($calls.Count -eq 9 -and $global:lab05TrafficSleeps.Count -eq 1) 'A returned quota error must retry, but a successful answer mentioning 429 must not.'
-    Assert-Traffic ($output -match 'Completed dataset requests: 4 \| 429 responses: 1') 'A failed returned response must not be counted as successful.'
+    Assert-Traffic ($calls.Count -eq 7 -and $global:lab05TrafficSleeps.Count -eq 1) 'A returned quota error must retry, but a successful answer mentioning 429 must not.'
+    Assert-Traffic ($output -match 'Completed dataset requests: 2 \| 429 responses: 1') 'A failed returned response must not be counted as successful.'
     $global:lab05TrafficResponses = @{}
 
     $calls.Clear()

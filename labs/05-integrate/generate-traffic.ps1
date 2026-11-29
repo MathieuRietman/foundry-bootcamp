@@ -99,7 +99,7 @@ function Invoke-TrafficTurn {
     }
 }
 
-Write-Host "Agent requests: $(4 + $Rounds * $cases.Count * $agents.Count)"
+Write-Host "Agent requests: $(4 + $Rounds * $cases.Count)"
 if ($DryRun) {
     Write-Host 'DRY RUN: no cloud requests or delays.'
 } else {
@@ -112,12 +112,11 @@ foreach ($agent in $agents) {
 }
 for ($round = 1; $round -le $Rounds; $round++) {
     foreach ($case in $cases) {
-        foreach ($agent in $agents) {
-            Write-Host "`nRound $round | $($case.id) | $($agent.Name)"
-            Invoke-TrafficTurn -Agent $agent -Question $case.query -NewConversation -RetryOnRateLimit
-            $completedTrafficRequests++
-            if (-not $DryRun -and $IntervalSeconds -gt 0) { Start-Sleep -Seconds $IntervalSeconds }
-        }
+        $agent = $agents[0]
+        Write-Host "`nRound $round | $($case.id) | $($agent.Name)"
+        Invoke-TrafficTurn -Agent $agent -Question $case.query -NewConversation -RetryOnRateLimit
+        $completedTrafficRequests++
+        if (-not $DryRun -and $IntervalSeconds -gt 0) { Start-Sleep -Seconds $IntervalSeconds }
     }
 }
 if (-not $DryRun) {

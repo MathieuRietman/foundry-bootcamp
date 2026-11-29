@@ -252,7 +252,7 @@ Choose **one** route:
    and selects each agent's newest saved numeric version. The next cells send
    the first dataset question and a follow-up to each agent, with both turns
    sharing one conversation per agent. The final cell sends every dataset
-   question to both agents, each in a new conversation.
+   question only to `lab5-support-agent`, each in a new conversation.
 2. **PowerShell:** run the following from `labs\05-integrate`:
 
    ```powershell
@@ -271,8 +271,11 @@ Choose **one** route:
 3. **Local app:** use Route C above to start the app and send the interactive
    history/follow-up tests. Record the response IDs, then continue with step 2.
 
-For the supplied six-row dataset, the notebook or PowerShell route sends **16 agent requests**:
-four initial turns plus twelve dataset requests. The five-second pause applies
+For the supplied six-row dataset, the notebook or PowerShell route sends **10 agent requests**:
+four initial turns (two per agent) plus six dataset requests to
+`lab5-support-agent` only. Copilot is excluded from step 3 dataset traffic to
+reduce throttling; its initial two-turn test remains unchanged.
+The five-second pause applies
 between dataset requests. Only `query` goes to the agent, never `context` or
 `ground_truth`. The write-preparation cases do **not** authorize writes; neither
 route sends approval responses.
@@ -579,7 +582,7 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 
 | Evidence | What to record |
 |---|---|
-| Traffic | Chosen route, start time, two agent versions and completed requests; default workload is 16 requests |
+| Traffic | Chosen route, start time, two agent versions and completed requests; default workload is 10 requests |
 | App integration (Route C) | Selected synthetic caller, pinned agent/version, completed response IDs, actual read-tool result and matching Foundry conversation/trace |
 | Conversation and trace | One two-turn conversation, its response/trace IDs and a real read-tool result |
 | Safe action boundary | A proposed write or pending approval, without approving or claiming a write |
