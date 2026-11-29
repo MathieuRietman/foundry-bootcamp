@@ -380,8 +380,9 @@ scores whether an answer follows the support business rules.
 1. Open **Manage > Govern** and inspect the policy view, if available. In the
    Azure portal, open **Policy > Assignments** with the lab resource-group scope.
    Find `foundry-model-eligibility` and `foundry-approved-models`. Record their
-   scope, **Deny** effect and parameters: no preview models, direct-from-Azure
-   models only, and approved publishers **OpenAI** and **Mistral AI**. Inspect
+   scope and effects: eligibility stays **Deny** (no preview models,
+   direct-from-Azure models only); approved models uses **Audit** with publishers
+   **OpenAI** and **Mistral AI**, reporting deviations without blocking them. Inspect
    **Compliance** and its last evaluation time. Do not test Deny by deploying a
    forbidden model, edit assignments or create exemptions.
 2. Return to the lab 5 project in Foundry. Open **Build > Guardrails** and inspect

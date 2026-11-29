@@ -1446,15 +1446,16 @@ $global:Lab5ProvisionCount++
         $policies.Count | Should -Be 2
         $eligibility = $policies | Where-Object name -eq 'foundry-model-eligibility'
         $eligibility.properties.policyDefinitionId | Should -Match '8791d062-ba96-4c34-b604-8538f7e30ca0'
+        $eligibility.properties.parameters.effect.value | Should -Be 'Deny'
         $eligibility.properties.parameters.denyPreviewModels.value | Should -BeTrue
         $eligibility.properties.parameters.onlyAllowDirectFromAzure.value | Should -BeTrue
         $approved = $policies | Where-Object name -eq 'foundry-approved-models'
         $approved.properties.policyDefinitionId | Should -Match 'aafe3651-cb78-4f68-9f81-e7e41509110f'
+        $approved.properties.parameters.effect.value | Should -Be 'Audit'
         $approved.properties.parameters.allowedPublishers.value | Should -Be @('OpenAI', 'Mistral AI')
         $approved.properties.parameters.allowedAssetIds.value.Count | Should -Be 0
         foreach ($policy in $policies) {
             $policy.ContainsKey('scope') | Should -BeFalse -Because 'top-level assignments must use the deployment resource group'
-            $policy.properties.parameters.effect.value | Should -Be 'Deny'
             $policy.properties.enforcementMode | Should -Be 'Default'
             foreach ($account in @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts')) {
                 $account.dependsOn | Should -Contain "[resourceId('Microsoft.Authorization/policyAssignments', '$($policy.name)')]"

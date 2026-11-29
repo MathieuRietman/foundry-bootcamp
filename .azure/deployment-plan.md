@@ -3,6 +3,34 @@
 Status: Ready for Validation
 Generated: 2026-11-29
 
+## Pending change: audit approved model deployments
+
+Requested change: set only the resource-group assignment
+"Foundry model deployments should only use approved models" to Audit.
+Preserve the model eligibility policy, publisher allowlist, model versions,
+capacity, role assignments, agent guardrails and existing user notebook edits.
+Update the corresponding regression test and directly dependent documentation.
+Verify the compiled Bicep assignment and unchanged other policy locally, then
+commit/push all changes together through a reviewed PR. No live policy update or
+deployment is included. Approval: user confirmed the plan and also requested
+the five existing working-tree changes in the same PR: this plan, the notebook
+with saved synthetic outputs, and all three devcontainer files.
+The built-in policy definition was queried read-only: effect allowedValues are
+Audit, Deny and Disabled; Audit is supported.
+The new devcontainer bootstrap referenced a missing helper from another layout.
+Remove that invalid call; root Python dependencies and kernel setup remain.
+Local verification passed: two focused provisioning tests compiled Bicep and
+confirmed approved-model Audit, eligibility Deny and unchanged Blocking PII
+guardrail; eight notebook traffic tests passed and all notebook code compiled.
+Devcontainer JSON, feature-lock consistency and PowerShell syntax passed;
+bootstrap completed with mocked tools, without installation or Azure calls.
+No container image build, live assignment update or Azure deployment was run.
+PR #6 has already been merged; publish this change and the five requested
+files together in a new PR, using an isolated worktree to preserve the shared
+checkout. No code is pushed directly to main or merged without review.
+The requested Audit change is not proof that the provider's
+InvalidResourceProperties model-policy validation error is resolved.
+
 ## Pending change: separate Copilot chat deployment
 
 Scope: configuration/code changes only; no live deployment in this session.
@@ -31,8 +59,9 @@ Configuration-only validation completed:
   target lab5-support-agent, with explicit opt-in required for Copilot.
 - All six changed PowerShell files parsed without errors.
 - Bicep compilation passed in the model, serialization and RBAC tests.
-- User notebook execution outputs and source edits remain untouched and are
-  excluded from this commit.
+- User notebook execution outputs and source edits were left untouched and
+  excluded from the earlier Copilot-model commit. The current Audit commit
+  includes them at the user's explicit request.
 - Live ARM validation, current quota/capacity and RBAC propagation are deferred
   to the next requested deployment test. This update is not deployed.
 
