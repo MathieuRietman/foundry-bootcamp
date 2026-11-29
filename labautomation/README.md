@@ -40,6 +40,56 @@ The public, nonsecret lab5 endpoints and generated index names are returned
 alongside the original platform credentials. Copy them to
 `labs/05-integrate/.env` using its example file; never add MCP keys.
 
+The core deployment assigns two built-in **Azure Policies at resource-group
+scope**, using the settings tested in `foundry-lab003`:
+
+- **Foundry model deployments should meet eligibility requirements**:
+  `Deny`, no preview models, and only models distributed directly from Azure.
+- **Foundry model deployments should only use approved models**:
+  `Deny`, publishers `OpenAI` and `Mistral AI`, with no asset-ID exceptions.
+
+Use the publisher identifier **`OpenAI`**, not the `Open AI` label used in the
+reference assignment. The latter blocked the actual GPT deployments during
+testing. Microsoft's [model deployment policy guide](https://learn.microsoft.com/azure/foundry/how-to/model-deployment-policy)
+also uses `OpenAI`; the correction keeps Deny enabled and does not add exceptions.
+
+The stable assignment names are `foundry-model-eligibility` and
+`foundry-approved-models`. They are created before either Foundry account, reused
+on reruns, and apply even when lab5 is skipped. The deployment identity needs
+permission to assign Azure Policy (for example, Owner or Resource Policy
+Contributor); participant permissions are not expanded. These policies use
+`Microsoft.CognitiveServices.Data` mode. Allow for service-side propagation:
+assignment creation does not prove immediate enforcement, and existing deployed
+models are not disabled or replaced. After changing assignment parameters, allow
+at least **15 minutes** for propagation before retrying a policy-blocked
+deployment. Do not disable Deny to work around the delay.
+
+After both agents are deployed, the hook enables **continuous evaluation** for
+`lab5-support-agent`. Its rule `lab5-support-agent-continuous` runs on `responseCompleted`, with
+**coherence** and **fluency** using the existing `bootcamp-judge` deployment.
+It samples **100%** of matching responses, capped at **2 evaluation runs per
+hour**. These judge calls incur model charges. The lab5 project
+identity's existing account-scoped Foundry User role provides model access.
+
+Evaluation setup always runs, independently of `BOOTCAMP_VERIFY_LAB5`.
+Deployment checks judge availability, the evaluator catalogue, ownership,
+criteria and enabled rule readback; a missing or mismatched rule fails the hook.
+Unchanged reruns reuse the evaluation IDs. A changed judge or criteria creates
+a new evaluation and preserves historical results; participant-owned rules are
+never overwritten. The hook returns `Lab5SupportEvaluationId`,
+`Lab5SupportEvaluationRuleId`, `Lab5CopilotEvaluationStatus` and
+`Lab5EvaluationJudgeDeploymentName`.
+Generate fresh traffic after deployment to populate scores; configuration
+readback alone does not prove that a judge run completed successfully.
+
+The managed Copilot harness does **not support evaluation rules** in the current
+Foundry service. Deployment deliberately does not create one for
+`lab5-support-agent-copilot`; it reports
+`Lab5CopilotEvaluationStatus=NotSupportedManagedHarness`. Copilot traffic,
+conversations, traces, monitoring and cost views remain available. Missing
+Copilot quality scores are expected, not a judge failure or a missing deployment
+step. Neither the notebook nor the traffic script tries to bypass this limit.
+
 Standard lab5 deployment performs no live retrieval, MCP tool-schema, call-ID
 or skill-download smoke tests and does not wait for knowledge ingestion.
 Set `BOOTCAMP_VERIFY_LAB5=true` only when those slower checks are explicitly

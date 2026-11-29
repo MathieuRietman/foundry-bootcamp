@@ -76,8 +76,19 @@ function Invoke-TrafficTurn {
         $output = & azd @arguments 2>&1
         $exitCode = $LASTEXITCODE
         $output | ForEach-Object { Write-Host $_ }
-        if ($exitCode -eq 0) { return }
-        if (($output -join "`n") -notmatch '\b429\b|Too Many Requests|RateLimitError') {
+        $text = $output -join "`n"
+        if ($exitCode -eq 0) {
+            try { $response = $text | ConvertFrom-Json -ErrorAction Stop }
+            catch { $response = $null }
+            if ($response.object -ne 'response') { return }
+            if ($response.error.code -ne 'rate_limit_exceeded') {
+                if ($response.status -eq 'failed') {
+                    throw "Agent response failed for $($Agent.Name): $($response.error.code). No retry was attempted."
+                }
+                return
+            }
+        }
+        if ($text -notmatch '\b429\b|Too Many Requests|RateLimitError|rate_limit_exceeded|Model deployment rate limit exceeded') {
             throw "azd invocation failed for $($Agent.Name) (exit $exitCode). No retry was attempted."
         }
         $script:rateLimitHits++

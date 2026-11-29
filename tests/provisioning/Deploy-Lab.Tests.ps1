@@ -238,6 +238,9 @@ $global:Lab5ProvisionCount++
     Lab5KbIndexName = 'kb'; Lab5PolicyIndexName = 'policies'
     Lab5FunctionAppName = 'function'; Lab5KnowledgeMcpEndpoint = 'https://knowledge.example/mcp'
     Lab5CallsMcpEndpoint = 'https://calls.example/mcp'
+    Lab5SupportEvaluationId = 'eval_support'; Lab5SupportEvaluationRuleId = 'support-continuous'
+    Lab5CopilotEvaluationStatus = 'NotSupportedManagedHarness'
+    Lab5EvaluationJudgeDeploymentName = 'bootcamp-judge'
 }
 '@
         Mock Invoke-MhhDeploymentWithRegionFallback {
@@ -266,6 +269,8 @@ $global:Lab5ProvisionCount++
             $global:Lab5ProvisionCount | Should -Be 1
             ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5SupportAgentName' }).HackboxCredential.value |
                 Should -Be 'lab5-support-agent'
+            ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5CopilotEvaluationStatus' }).HackboxCredential.value |
+                Should -Be 'NotSupportedManagedHarness'
         } finally {
             Remove-Variable Lab5ProvisionCount -Scope Global
         }
@@ -1397,6 +1402,28 @@ $global:Lab5ProvisionCount++
         }
         $arm.outputs.ChatDeploymentName.value | Should -Be 'bootcamp-chat'
         $arm.outputs.EmbeddingDeploymentName.value | Should -Be 'bootcamp-embedding'
+    }
+
+    It 'assigns tested model governance at resource-group scope before provisioning either Foundry account' {
+        $arm = (Get-CompiledCore).Arm
+        $policies = @($arm.resources | Where-Object type -eq 'Microsoft.Authorization/policyAssignments')
+        $policies.Count | Should -Be 2
+        $eligibility = $policies | Where-Object name -eq 'foundry-model-eligibility'
+        $eligibility.properties.policyDefinitionId | Should -Match '8791d062-ba96-4c34-b604-8538f7e30ca0'
+        $eligibility.properties.parameters.denyPreviewModels.value | Should -BeTrue
+        $eligibility.properties.parameters.onlyAllowDirectFromAzure.value | Should -BeTrue
+        $approved = $policies | Where-Object name -eq 'foundry-approved-models'
+        $approved.properties.policyDefinitionId | Should -Match 'aafe3651-cb78-4f68-9f81-e7e41509110f'
+        $approved.properties.parameters.allowedPublishers.value | Should -Be @('OpenAI', 'Mistral AI')
+        $approved.properties.parameters.allowedAssetIds.value.Count | Should -Be 0
+        foreach ($policy in $policies) {
+            $policy.ContainsKey('scope') | Should -BeFalse -Because 'top-level assignments must use the deployment resource group'
+            $policy.properties.parameters.effect.value | Should -Be 'Deny'
+            $policy.properties.enforcementMode | Should -Be 'Default'
+            foreach ($account in @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts')) {
+                $account.dependsOn | Should -Contain "[resourceId('Microsoft.Authorization/policyAssignments', '$($policy.name)')]"
+            }
+        }
     }
 
     It 'serializes Foundry project and model updates on the shared account' {

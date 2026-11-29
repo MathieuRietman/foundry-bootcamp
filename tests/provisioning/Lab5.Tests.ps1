@@ -355,6 +355,129 @@ Describe 'Integrated lab5 data and reruns' {
         }
     }
 
+    Describe 'Deployment-owned continuous evaluation' {
+        BeforeEach {
+            $script:EvaluationConfig = @{
+                AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/api/projects/lab5'
+                AZURE_AI_PROJECT_RESOURCE_ID = '/owned/account/projects/lab5'
+                JUDGE_MODEL_DEPLOYMENT_NAME = 'bootcamp-judge'
+                TestEvaluations = @{}; TestRules = @{}
+            }
+            Mock Invoke-LabRequest {
+                if ($Uri -like '*management.azure.com*') {
+                    return @{ properties = @{ provisioningState = 'Succeeded' } }
+                }
+                if ($Uri -like '*/evaluators/*') { return @{ value = @(@{ version = '14' }) } }
+                if ($Uri -match '/openai/evals/([^?]+)') { return $Config.TestEvaluations[$Matches[1]] }
+                if ($Uri -like '*/openai/evals?*') {
+                    $saved = $Definition.Clone()
+                    $saved.id = "eval_$($Config.TestEvaluations.Count + 1)"
+                    $Config.TestEvaluations[$saved.id] = $saved
+                    return $saved
+                }
+                if ($Uri -match '/evaluationrules/([^?]+)') {
+                    $id = $Matches[1]
+                    if ($Method -eq 'PUT') { $Config.TestRules[$id] = $Definition.Clone() }
+                    return $Config.TestRules[$id]
+                }
+                throw "Unexpected evaluation request: $Method $Uri"
+            }
+            Mock Start-Sleep { throw 'Unexpected polling wait.' }
+        }
+
+        It 'enables support evaluation, reports unsupported Copilot and reuses unchanged assets on reruns' {
+            $first = Sync-Lab5Evaluations $script:EvaluationConfig
+            $second = Sync-Lab5Evaluations $script:EvaluationConfig
+            $second.Lab5SupportEvaluationId | Should -Be $first.Lab5SupportEvaluationId
+            $second.Lab5CopilotEvaluationStatus | Should -Be 'NotSupportedManagedHarness'
+            $second.ContainsKey('Lab5CopilotEvaluationId') | Should -BeFalse
+            foreach ($name in @('lab5-support-agent')) {
+                $rule = $script:EvaluationConfig.TestRules["$name-continuous"]
+                $rule.enabled | Should -BeTrue
+                $rule.eventType | Should -Be 'responseCompleted'
+                $rule.filter.agentName | Should -Be $name
+                $rule.action.samplingRate | Should -Be 100
+                $rule.action.maxHourlyRuns | Should -Be 2
+                $evaluation = $script:EvaluationConfig.TestEvaluations[$rule.action.evalId]
+                $evaluation.data_source_config.scenario | Should -Be 'responses'
+                $evaluation.testing_criteria.evaluator_name | Should -Be @('builtin.coherence', 'builtin.fluency')
+                $evaluation.testing_criteria.initialization_parameters.deployment_name |
+                    Should -Be @('bootcamp-judge', 'bootcamp-judge')
+            }
+            Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+            Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'PUT' }
+            Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Uri -like '*/evaluationrules/*copilot*' }
+        }
+
+        It 'restores a disabled owned rule without creating a duplicate evaluation' {
+            $first = Sync-Lab5Evaluations $script:EvaluationConfig
+            $script:EvaluationConfig.TestRules[$first.Lab5SupportEvaluationRuleId].enabled = $false
+            $second = Sync-Lab5Evaluations $script:EvaluationConfig
+            $second.Lab5SupportEvaluationId | Should -Be $first.Lab5SupportEvaluationId
+            $script:EvaluationConfig.TestRules[$second.Lab5SupportEvaluationRuleId].enabled | Should -BeTrue
+            Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' }
+            Should -Invoke Invoke-LabRequest -Times 2 -Exactly -ParameterFilter { $Method -eq 'PUT' }
+        }
+
+        It 'preserves historical evaluations when the judge changes' {
+            $first = Sync-Lab5Evaluations $script:EvaluationConfig
+            $script:EvaluationConfig.JUDGE_MODEL_DEPLOYMENT_NAME = 'new-judge'
+            $second = Sync-Lab5Evaluations $script:EvaluationConfig
+            $second.Lab5SupportEvaluationId | Should -Not -Be $first.Lab5SupportEvaluationId
+            $script:EvaluationConfig.TestEvaluations[$first.Lab5SupportEvaluationId].testing_criteria[0].
+                initialization_parameters.deployment_name | Should -Be 'bootcamp-judge'
+            $script:EvaluationConfig.TestEvaluations.Count | Should -Be 2
+            Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -eq 'DELETE' }
+        }
+
+        It 'refuses to enable evaluation when the judge is not deployed successfully' {
+            Mock Invoke-LabRequest { @{ properties = @{ provisioningState = 'Failed' } } } `
+                -ParameterFilter { $Uri -like '*management.azure.com*' }
+            { Sync-Lab5Evaluations $script:EvaluationConfig } | Should -Throw '*deployed judge*'
+            Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -in @('POST', 'PUT') }
+        }
+
+        It 'refuses an unavailable evaluator before publishing evaluation assets' {
+            Mock Invoke-LabRequest { @{ value = @() } } -ParameterFilter { $Uri -like '*/evaluators/*' }
+            { Sync-Lab5Evaluations $script:EvaluationConfig } | Should -Throw '*unavailable*'
+            Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -in @('POST', 'PUT') }
+        }
+
+        It 'does not overwrite a participant-owned rule with the same ID' {
+            $script:EvaluationConfig.TestRules['lab5-support-agent-continuous'] = @{ description = 'Participant rule' }
+            { Sync-Lab5Evaluations $script:EvaluationConfig } | Should -Throw '*not owned by lab5*'
+            Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -in @('POST', 'PUT') }
+        }
+
+        It 'fails deployment if the rule readback is disabled' {
+            Mock Invoke-LabRequest {
+                $Uri -match '/evaluationrules/([^?]+)' | Out-Null
+                $saved = $Config.TestRules[$Matches[1]].Clone()
+                $saved.enabled = $false
+                return $saved
+            } -ParameterFilter { $Uri -like '*/evaluationrules/*' -and $Method -eq 'GET' -and $Config.TestRules.Count -gt 0 }
+            { Sync-Lab5Evaluations $script:EvaluationConfig } | Should -Throw '*not enabled*'
+        }
+
+        It 'creates missing rules when the preview service reports its specific HTTP 400 not-found code' {
+            Mock Invoke-LabRequest {
+                throw 'HTTP 400. {"error":{"innerError":{"code":"EvaluationRuleRequestNotFound"}}}'
+            } -ParameterFilter {
+                $Method -eq 'GET' -and $Uri -match '/evaluationrules/([^?]+)' -and
+                -not $Config.TestRules.ContainsKey($Matches[1])
+            }
+            { Sync-Lab5Evaluations $script:EvaluationConfig } | Should -Not -Throw
+            $script:EvaluationConfig.TestRules.Count | Should -Be 1
+        }
+
+        It 'propagates unrelated HTTP 400 errors without creating evaluation assets' {
+            Mock Invoke-LabRequest { throw 'HTTP 400. {"error":{"code":"InvalidRequest"}}' } `
+                -ParameterFilter { $Method -eq 'GET' -and $Uri -like '*/evaluationrules/*' }
+            { Sync-Lab5Evaluations $script:EvaluationConfig } | Should -Throw '*InvalidRequest*'
+            Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -in @('POST', 'PUT') }
+        }
+    }
+
     AfterEach {
         Remove-Variable Lab5TestCalls -Scope Global -ErrorAction SilentlyContinue
     }

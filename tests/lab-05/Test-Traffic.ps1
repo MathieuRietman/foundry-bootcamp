@@ -9,6 +9,7 @@ $endpoint = 'https://example.services.ai.azure.com/api/projects/lab5'
 $global:lab05TrafficCalls = [Collections.Generic.List[object]]::new()
 $global:lab05TrafficFailAt = 0
 $global:lab05TrafficErrors = @{}
+$global:lab05TrafficResponses = @{}
 $global:lab05TrafficSleeps = [Collections.Generic.List[int]]::new()
 $originalExitCode = $global:LASTEXITCODE
 $originalEndpoint = $env:AZURE_AI_PROJECT_ENDPOINT
@@ -23,6 +24,9 @@ function global:azd {
     $errorText = $global:lab05TrafficErrors[$global:lab05TrafficCalls.Count]
     $global:LASTEXITCODE = if ($errorText -or $global:lab05TrafficFailAt -eq $global:lab05TrafficCalls.Count) { 1 } else { 0 }
     if ($errorText) { Write-Error $errorText -ErrorAction Continue }
+    if ($global:lab05TrafficResponses[$global:lab05TrafficCalls.Count]) {
+        Write-Output $global:lab05TrafficResponses[$global:lab05TrafficCalls.Count]
+    }
 }
 
 function global:Start-Sleep {
@@ -92,6 +96,28 @@ try {
 
     $calls.Clear()
     $global:lab05TrafficSleeps.Clear()
+    $global:lab05TrafficErrors = @{}
+    $global:lab05TrafficResponses = @{
+        5 = '{"object":"response","status":"failed","error":{"code":"rate_limit_exceeded","message":"Retry later."}}'
+        7 = '{"status":"failed","error":{"code":"rate_limit_exceeded"}}'
+        8 = 'An ordinary answer mentioning HTTP 429.'
+    }
+    $output = & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 6>&1 | Out-String
+    Assert-Traffic ($calls.Count -eq 9 -and $global:lab05TrafficSleeps.Count -eq 1) 'A returned quota error must retry, but a successful answer mentioning 429 must not.'
+    Assert-Traffic ($output -match 'Completed dataset requests: 4 \| 429 responses: 1') 'A failed returned response must not be counted as successful.'
+    $global:lab05TrafficResponses = @{}
+
+    $calls.Clear()
+    $global:lab05TrafficSleeps.Clear()
+    $global:lab05TrafficResponses = @{ 5 = '{"object":"response","status":"failed","error":{"code":"server_error"}}' }
+    $failed = $false
+    try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
+    catch { $failed = $_.Exception.Message -match 'server_error.*No retry was attempted' }
+    Assert-Traffic ($failed -and $calls.Count -eq 5 -and $global:lab05TrafficSleeps.Count -eq 0) 'Unrelated returned failures must stop without retry.'
+    $global:lab05TrafficResponses = @{}
+
+    $calls.Clear()
+    $global:lab05TrafficSleeps.Clear()
     $global:lab05TrafficErrors = @{ 5 = 'HTTP 429'; 6 = 'HTTP 429'; 7 = 'HTTP 429'; 8 = 'HTTP 429' }
     $failed = $false
     try { & $lab -ProjectEndpoint $endpoint -DatasetPath $fixture -IntervalSeconds 0 }
@@ -131,7 +157,7 @@ try {
     Remove-Item -LiteralPath $configDirectory -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath Function:\azd
     Remove-Item -LiteralPath Function:\Start-Sleep
-    Remove-Variable lab05TrafficCalls, lab05TrafficFailAt, lab05TrafficErrors, lab05TrafficSleeps -Scope Global
+    Remove-Variable lab05TrafficCalls, lab05TrafficFailAt, lab05TrafficErrors, lab05TrafficResponses, lab05TrafficSleeps -Scope Global
     $global:LASTEXITCODE = $originalExitCode
     $env:AZURE_AI_PROJECT_ENDPOINT = $originalEndpoint
 }

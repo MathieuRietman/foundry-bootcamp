@@ -1,8 +1,8 @@
 import base64
 import json
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from azure.core import MatchConditions
@@ -11,8 +11,8 @@ from azure.data.tables import TableEntity
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "labautomation" / "lab5" / "support-calls"))
-from call_store import CallConflictError, CallStore, CallValidationError, seed_records
-import function_app
+import function_app  # noqa: E402
+from call_store import CallConflictError, CallStore, CallValidationError, seed_records  # noqa: E402
 
 
 class SupportCallsTests(unittest.TestCase):

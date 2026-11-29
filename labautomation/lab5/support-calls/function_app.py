@@ -1,23 +1,25 @@
 """Native Azure Functions MCP tools for support-call records."""
 
-from functools import lru_cache
 import json
 import logging
 import os
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
+import azure.functions as func
 from azure.core.exceptions import (
-    ClientAuthenticationError, HttpResponseError, ResourceExistsError,
-    ResourceModifiedError, ResourceNotFoundError, ServiceRequestError, ServiceResponseError,
+    ClientAuthenticationError,
+    ResourceExistsError,
+    ResourceModifiedError,
+    ResourceNotFoundError,
+    ServiceRequestError,
+    ServiceResponseError,
 )
 from azure.data.tables import TableClient
-import azure.functions as func
 from azure.identity import AzureCliCredential, ManagedIdentityCredential
-from mcp.types import CallToolResult, TextContent
-
 from call_store import CallConflictError, CallStore, CallValidationError, seed_records
-
+from mcp.types import CallToolResult, TextContent
 
 app = func.FunctionApp()
 logger = logging.getLogger(__name__)
@@ -28,7 +30,8 @@ READ_TOOLS = {"list_calls", "list_calls_by_status", "count_calls_by_status", "ge
 def store():
     # Flex exposes IDENTITY_ENDPOINT without WEBSITE_INSTANCE_ID.
     credential = (
-        ManagedIdentityCredential() if os.getenv("IDENTITY_ENDPOINT") or os.getenv("WEBSITE_INSTANCE_ID")
+        ManagedIdentityCredential()
+        if os.getenv("IDENTITY_ENDPOINT") or os.getenv("WEBSITE_INSTANCE_ID")
         else AzureCliCredential(subscription=os.getenv("AZURE_SUBSCRIPTION_ID"), process_timeout=60)
     )
     table = TableClient(
@@ -51,11 +54,15 @@ def tool_error(name, error, *, initializing=False):
     elif isinstance(error, (ServiceRequestError, ServiceResponseError)) or status in (408, 429, 500, 502, 503, 504):
         retryable = name in READ_TOOLS
         code = "STORAGE_UNAVAILABLE" if retryable or initializing else "WRITE_OUTCOME_UNKNOWN"
-        message = "Support-call storage is temporarily unavailable." if retryable or initializing else (
-            "The write result could not be confirmed; the record may already have changed."
+        message = (
+            "Support-call storage is temporarily unavailable."
+            if retryable or initializing
+            else ("The write result could not be confirmed; the record may already have changed.")
         )
-        action = "Retry this read once after a short delay; contact the operator if it still fails." if retryable else (
-            "Do not automatically retry the write. Read the current call first and ask for approval again."
+        action = (
+            "Retry this read once after a short delay; contact the operator if it still fails."
+            if retryable
+            else ("Do not automatically retry the write. Read the current call first and ask for approval again.")
         )
         if initializing and not retryable:
             action = "The requested write did not run. Contact the operator before requesting write approval again."
@@ -63,7 +70,10 @@ def tool_error(name, error, *, initializing=False):
         code = "STORAGE_CONFIGURATION_ERROR"
         message = "Support-call storage could not be initialized."
     elif isinstance(error, ResourceNotFoundError):
-        if name in {"get_call", "update_call", "delete_call"} and str(getattr(error, "error_code", "")).lower() != "tablenotfound":
+        if (
+            name in {"get_call", "update_call", "delete_call"}
+            and str(getattr(error, "error_code", "")).lower() != "tablenotfound"
+        ):
             code = "CALL_NOT_FOUND"
             message = "No support call was found for the supplied customer_id and call_id."
             action = (
@@ -86,19 +96,36 @@ def tool_error(name, error, *, initializing=False):
         level = logging.WARNING
     elif isinstance(error, (CallValidationError, json.JSONDecodeError)):
         code = "INVALID_ARGUMENT"
-        message = "changes_json must contain a valid JSON object." if isinstance(error, json.JSONDecodeError) else str(error)
+        message = (
+            "changes_json must contain a valid JSON object." if isinstance(error, json.JSONDecodeError) else str(error)
+        )
         action = "Correct the input before calling the tool again; write approval is still required."
         level = logging.WARNING
     else:
         code = "INTERNAL_ERROR"
         message = "The support-call operation could not be completed."
         if name not in READ_TOOLS:
-            action = "Verify the current record before any further write and ask for approval again; contact the operator."
+            action = (
+                "Verify the current record before any further write and ask for approval again; contact the operator."
+            )
     correlation_id = uuid4().hex
-    logger.log(level, "MCP tool failure: tool=%s code=%s correlation_id=%s exception_type=%s",
-               name, code, correlation_id, type(error).__name__)
-    payload = {"error": {"code": code, "message": message, "retryable": retryable,
-                         "action": action, "correlation_id": correlation_id}}
+    logger.log(
+        level,
+        "MCP tool failure: tool=%s code=%s correlation_id=%s exception_type=%s",
+        name,
+        code,
+        correlation_id,
+        type(error).__name__,
+    )
+    payload = {
+        "error": {
+            "code": code,
+            "message": message,
+            "retryable": retryable,
+            "action": action,
+            "correlation_id": correlation_id,
+        }
+    }
     return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload))], isError=True)
 
 
@@ -125,8 +152,9 @@ def list_calls(customer_id: str, limit: int = 20, continuation_token: str = "") 
 
 
 @app.mcp_tool()
-def list_calls_by_status(status: str = "open", customer_id: str = "", limit: int = 20,
-                         continuation_token: str = "") -> CallToolResult:
+def list_calls_by_status(
+    status: str = "open", customer_id: str = "", limit: int = 20, continuation_token: str = ""
+) -> CallToolResult:
     """List calls by open, in_progress, resolved or closed status.
 
     Empty customer_id means all demo customers, only for an explicit service-desk

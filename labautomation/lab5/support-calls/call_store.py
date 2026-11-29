@@ -1,14 +1,13 @@
 """Support-call records, partitioned by customer, backed by Azure Table Storage."""
 
 import base64
-from datetime import datetime, timezone
 import json
 import re
+from datetime import UTC, datetime
 
 from azure.core import MatchConditions
 from azure.core.exceptions import ResourceExistsError
 from azure.data.tables import UpdateMode
-
 
 FIELDS = ("title", "description", "status", "resolution", "created_at", "updated_at")
 STATUSES = {"open", "in_progress", "resolved", "closed"}
@@ -43,14 +42,15 @@ def fields(values):
 
 def record(entity):
     return {
-        "customer_id": entity["PartitionKey"], "call_id": entity["RowKey"],
+        "customer_id": entity["PartitionKey"],
+        "call_id": entity["RowKey"],
         **{name: entity.get(name, "") for name in FIELDS},
         "etag": entity.metadata["etag"],
     }
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def status_query(status, customer_id):
@@ -73,24 +73,34 @@ class CallStore:
     def list_calls(self, customer_id, limit=20, continuation_token=""):
         key(customer_id)
         return self._list_calls(
-            "PartitionKey eq @customer", {"customer": customer_id},
-            {"customer_id": customer_id}, limit, continuation_token,
+            "PartitionKey eq @customer",
+            {"customer": customer_id},
+            {"customer_id": customer_id},
+            limit,
+            continuation_token,
         )
 
     def list_calls_by_status(self, status="open", customer_id="", limit=20, continuation_token=""):
         query, parameters = status_query(status, customer_id)
         return {
-            "status": status, "customer_id": customer_id or None,
-            **self._list_calls(query, parameters, {"customer_id": customer_id, "status": status},
-                               limit, continuation_token),
+            "status": status,
+            "customer_id": customer_id or None,
+            **self._list_calls(
+                query, parameters, {"customer_id": customer_id, "status": status}, limit, continuation_token
+            ),
         }
 
     def count_calls_by_status(self, status="open", customer_id=""):
         query, parameters = status_query(status, customer_id)
         # Table Storage has no COUNT query; project keys and consume all pages.
-        count = sum(1 for _ in self.table.query_entities(
-            query_filter=query, parameters=parameters, select=["RowKey"],
-        ))
+        count = sum(
+            1
+            for _ in self.table.query_entities(
+                query_filter=query,
+                parameters=parameters,
+                select=["RowKey"],
+            )
+        )
         return {"status": status, "customer_id": customer_id or None, "count": count}
 
     def _list_calls(self, query, parameters, scope, limit, continuation_token):
@@ -100,30 +110,44 @@ class CallStore:
         if continuation_token:
             try:
                 saved = json.loads(base64.urlsafe_b64decode(continuation_token.encode()))
-                if not isinstance(saved, dict) or \
-                        {name: value for name, value in saved.items() if name != "token"} != scope \
-                        or not isinstance(saved["token"], dict):
+                if (
+                    not isinstance(saved, dict)
+                    or {name: value for name, value in saved.items() if name != "token"} != scope
+                    or not isinstance(saved["token"], dict)
+                ):
                     raise ValueError()
                 token = saved["token"]
             except (ValueError, KeyError, TypeError):
                 raise CallValidationError("Invalid continuation token for this query scope") from None
         pages = self.table.query_entities(
-            query_filter=query, parameters=parameters, results_per_page=limit,
+            query_filter=query,
+            parameters=parameters,
+            results_per_page=limit,
         ).by_page(continuation_token=token)
         page = next(pages, [])
         result = [record(entity) for entity in page]
         next_token = ""
         if pages.continuation_token:
-            next_token = base64.urlsafe_b64encode(json.dumps({
-                **scope, "token": pages.continuation_token,
-            }).encode()).decode()
+            next_token = base64.urlsafe_b64encode(
+                json.dumps(
+                    {
+                        **scope,
+                        "token": pages.continuation_token,
+                    }
+                ).encode()
+            ).decode()
         return {"calls": result, "continuation_token": next_token}
 
     def create_call(self, customer_id, call_id, title, description):
         values = fields({"title": title, "description": description})
         entity = {
-            "PartitionKey": key(customer_id), "RowKey": key(call_id), **values,
-            "status": "open", "resolution": "", "created_at": now(), "updated_at": now(),
+            "PartitionKey": key(customer_id),
+            "RowKey": key(call_id),
+            **values,
+            "status": "open",
+            "resolution": "",
+            "created_at": now(),
+            "updated_at": now(),
         }
         try:
             self.table.create_entity(entity)
@@ -141,7 +165,9 @@ class CallStore:
         values = fields(json.loads(changes_json))
         self.table.update_entity(
             {"PartitionKey": key(customer_id), "RowKey": key(call_id), **values, "updated_at": now()},
-            mode=UpdateMode.MERGE, etag=etag, match_condition=MatchConditions.IfNotModified,
+            mode=UpdateMode.MERGE,
+            etag=etag,
+            match_condition=MatchConditions.IfNotModified,
         )
         return self.get_call(customer_id, call_id)
 
@@ -151,7 +177,10 @@ class CallStore:
         if not isinstance(etag, str) or not etag.strip() or etag.strip() == "*":
             raise CallValidationError("Use the exact etag returned by get_call")
         self.table.delete_entity(
-            key(customer_id), key(call_id), etag=etag, match_condition=MatchConditions.IfNotModified,
+            key(customer_id),
+            key(call_id),
+            etag=etag,
+            match_condition=MatchConditions.IfNotModified,
         )
         return {"customer_id": customer_id, "call_id": call_id, "deleted": True}
 
@@ -165,10 +194,13 @@ def seed_records(table, path):
             timestamp = datetime.fromisoformat(item[name])
             if timestamp.tzinfo is None:
                 raise ValueError("Seed timestamps must include a timezone")
-        entities.append({
-            "PartitionKey": key(item["customer_id"]), "RowKey": key(item["call_id"]),
-            **{name: item[name] for name in FIELDS},
-        })
+        entities.append(
+            {
+                "PartitionKey": key(item["customer_id"]),
+                "RowKey": key(item["call_id"]),
+                **{name: item[name] for name in FIELDS},
+            }
+        )
     if len({(e["PartitionKey"], e["RowKey"]) for e in entities}) != len(entities):
         raise ValueError("Duplicate support-call seed keys")
     created = 0

@@ -13,7 +13,7 @@ class RateLimitError(Exception):
 
 
 class NotebookTrafficTests(unittest.TestCase):
-    def run_traffic(self, errors=None, creation_error=False):
+    def run_traffic(self, errors=None, creation_error=False, response_errors=None):
         lab_dir = Path(__file__).resolve().parents[2] / "labs" / "05-integrate"
         path = lab_dir / "notebooks" / "00-agent-test-traffic.ipynb"
         notebook = json.loads(path.read_text(encoding="utf-8"))
@@ -40,6 +40,11 @@ class NotebookTrafficTests(unittest.TestCase):
             error = (errors or {}).get(len(self.requests))
             if error:
                 raise error
+            response_error = (response_errors or {}).get(len(self.requests))
+            if response_error:
+                return SimpleNamespace(
+                    id=f"resp-{len(self.requests)}", status="failed", error=SimpleNamespace(code=response_error)
+                )
             return SimpleNamespace(id=f"resp-{len(self.requests)}", status="completed", output_text="Answer", output=[])
 
         client = SimpleNamespace(
@@ -87,6 +92,26 @@ class NotebookTrafficTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 4)
         self.assertEqual(self.namespace["RATE_LIMIT_HITS"], 1)
         self.assertEqual(self.sleep.call_args_list[0].args, (60,))
+
+    def test_retries_returned_rate_limit_error_without_counting_it_as_success(self):
+        self.run_traffic(response_errors={2: "rate_limit_exceeded"})
+        self.assertEqual(self.requests[1], self.requests[2])
+        self.assertEqual(len(self.requests), 5)
+        self.assertEqual(self.namespace["COMPLETED_REQUESTS"], 4)
+        self.assertEqual(self.namespace["RATE_LIMIT_HITS"], 1)
+
+    def test_stops_after_returned_rate_limit_retry_limit(self):
+        with self.assertRaisesRegex(RuntimeError, "Retry limit reached"):
+            self.run_traffic(response_errors={index: "rate_limit_exceeded" for index in range(1, 5)})
+        self.assertEqual(self.namespace["COMPLETED_REQUESTS"], 0)
+        self.assertEqual(self.namespace["RATE_LIMIT_HITS"], 4)
+        self.assertEqual(len(self.requests), 4)
+
+    def test_does_not_retry_unrelated_returned_failure(self):
+        with self.assertRaisesRegex(RuntimeError, "server_error"):
+            self.run_traffic(response_errors={1: "server_error"})
+        self.assertEqual(self.namespace["COMPLETED_REQUESTS"], 0)
+        self.sleep.assert_not_called()
 
 
 if __name__ == "__main__":
