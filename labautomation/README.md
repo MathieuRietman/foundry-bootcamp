@@ -10,6 +10,44 @@ accounts/projects with deployed models, plus AI Search, Storage
 and Application Insights tracing (#16), plus the pre-indexed baseline dataset
 (#17) and prepared evaluation assets (#31).
 
+Lab5 is included by default in the same `foundry-core.bicep` deployment and hook.
+It adds project `lab5` to Sir Prompts-a-Lot, `lab5-support-agent` and
+`lab5-support-agent-copilot`, three version-pinned service-desk skills, and
+`lab5-support-calls-<suffix>` on Python 3.13 Flex Consumption. It reuses the
+existing models, Storage, Search and monitoring; no extra account or model is
+created. Register `Microsoft.Web`, provide authenticated Azure CLI and azd
+with the Foundry extensions, and check regional Flex quota before allocation.
+The Function uses managed identity for shared Storage and a system-key-protected
+MCP endpoint. The key stays in its Foundry connection, never in hook outputs.
+The lab5 project identity needs Storage Blob Data Contributor on the shared
+Storage account so Foundry can persist skill assets, matching the existing
+bootcamp project's backing-blob access.
+
+`dataset/lab5-assets-v1.zip` contains the supplied KB/policies, license and
+40 synthetic calls, excluding `support-call-tests.jsonl`. The hook uploads
+private blobs, prepares native knowledge sources and vector indexes, and seeds
+the shared `SupportCalls` Table through the Function. Support-call history and
+CRUD use only the `lab5-support-calls` MCP service and Table Storage, never a
+Search index. Reruns preserve existing Table records and reuse matching
+agent/skill versions and Function packages.
+New skill content requires an explicitly reviewed new version, not replacing v1.
+Read tools need no approval; create/update/delete always need approval.
+Native ingestion, retrieval, skills and Function use incur Azure charges.
+
+Set `BOOTCAMP_SKIP_LAB5=true` only for a deliberate core-only deployment.
+This skips lab5 provisioning; it does not delete existing lab5 resources.
+The public, nonsecret lab5 endpoints and generated index names are returned
+alongside the original platform credentials. Copy them to
+`labs/05-integrate/.env` using its example file; never add MCP keys.
+
+Standard lab5 deployment performs no live retrieval, MCP tool-schema, call-ID
+or skill-download smoke tests and does not wait for knowledge ingestion.
+Set `BOOTCAMP_VERIFY_LAB5=true` only when those slower checks are explicitly
+wanted. Azure deployment errors, Function remote-build failures, resource
+ownership and version-pin checks still stop provisioning. The Function packages
+the call seed and imports missing Table rows on first MCP use; existing rows
+are never replaced.
+
 ## Operator prerequisites
 
 - MicroHack must authenticate its provisioner, set the subscription context and

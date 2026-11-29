@@ -1,0 +1,13 @@
+name: foundry-bootcamp-lab5
+services:
+  lab5:
+    host: azure.ai.project
+    endpoint: ${AZURE_AI_PROJECT_ENDPOINT}
+  lab5-support-agent-copilot:
+    host: azure.ai.agent
+    project: ./agents
+    $ref: ./agents/support-agent-copilot.json
+    harness:
+      type: microsoft_copilot_preview
+    uses:
+      - lab5
