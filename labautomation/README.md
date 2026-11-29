@@ -691,6 +691,80 @@ controls honor the Storage tag and permit access also remains unverified. These
 require explicit authorization for an organizer-owned disposable environment.
 Do not equate the local tests or a content-pack import with those acceptance checks.
 
+## Test a lab deployment (organizers only)
+
+Run from the **repository root** in **PowerShell 7.2 or later (`pwsh`)**,
+using an organizer-owned disposable environment. This is a real, paid Azure
+deployment, not a dry run. Meet the [operator prerequisites](#operator-prerequisites)
+first: Az.Accounts, Az.Resources, Azure CLI, Bicep, azd with the Foundry
+extensions, registered resource providers, sufficient regional quota and the
+platform-supplied MicroHack helper cmdlets loaded in the same PowerShell session.
+The deployment account needs subscription Owner permissions. Participant IDs
+are Entra **user object IDs in the target tenant**, not application/client IDs
+or necessarily the organizer's sign-in ID.
+
+Fill in these values; `foundry-lab007` and `swedencentral` are examples:
+
+```powershell
+$TenantId = '<tenant-id>'
+$SubscriptionId = '<subscription-id>'
+$ResourceGroupName = 'foundry-lab007'
+$PreferredLocation = @('swedencentral')
+$AllowedEntraUserIds = @('<participant-user-object-id>')
+```
+
+Sign in interactively with the organizer/admin account in each tool. Do not
+put passwords, access tokens or client secrets in the command or this README:
+
+```powershell
+Connect-AzAccount -Tenant $TenantId -Subscription $SubscriptionId
+Set-AzContext -Tenant $TenantId -Subscription $SubscriptionId
+az login --tenant $TenantId
+az account set --subscription $SubscriptionId
+azd auth login --tenant-id $TenantId
+
+Get-AzContext | Select-Object Account, Tenant, Subscription
+az account show --query '{tenant:tenantId,subscription:id,user:user.name}' --output json
+```
+
+Confirm both contexts match the chosen tenant/subscription. The hook checks
+**`Get-AzContext`**, so signing in with Azure CLI alone does not satisfy its
+subscription-context check. Use the same organizer identity for Az, Azure CLI
+and azd.
+
+Deploy the complete environment (lab5 is included by default):
+
+```powershell
+.\labautomation\deploy-lab.ps1 `
+    -DeploymentType 'resourcegroup' `
+    -SubscriptionId $SubscriptionId `
+    -ResourceGroupName $ResourceGroupName `
+    -PreferredLocation $PreferredLocation `
+    -AllowedEntraUserIds $AllowedEntraUserIds
+```
+
+For a full lab5 smoke test, set `$env:BOOTCAMP_VERIFY_LAB5 = 'true'` **before**
+running the command. Ensure `BOOTCAMP_SKIP_LAB5` is not `true`. The verification
+adds live retrieval, MCP and skill checks, ingestion waits and Azure charges.
+After this test, use `Remove-Item Env:\BOOTCAMP_VERIFY_LAB5` to restore the default.
+Do not run concurrent deployments against the same resource group.
+
+Only treat the test as successful when the hook finishes without an exception
+and emits its participant values. Check the resource group's **Deployments**
+in Azure Portal for failed ARM operations, then follow the lab guides to verify
+the returned endpoints, tools and a real agent response. ARM success alone does
+not prove that every post-deployment data-plane step succeeded.
+
+If deployment reports `Failed to validate policies for model
+gpt-5.4-mini/2026-03-17` with `InvalidResourceProperties`, inspect the failed
+deployment operation's detailed error and effective model policies at resource
+group, subscription and management-group scope. This message alone does not
+identify which policy rejected the model. After an authorized policy assignment
+change, allow at least **15 minutes** for propagation before retrying the same
+deployment. Retain the error's correlation ID for troubleshooting; do not
+disable the eligibility policy or assume a new resource-group name bypasses
+inherited policies.
+
 ## Primary-source contract
 
 - [Pinned contract research](https://github.com/JoranBergfeld/foundry-bootcamp/blob/4fe041e66afcafe248f69d8061680430827fa127/docs/research/microhack-contract.md).
