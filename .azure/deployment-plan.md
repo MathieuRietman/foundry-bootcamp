@@ -524,3 +524,75 @@ https://foundry-sir-prompts-a-lot-inwttxonoxogo.services.ai.azure.com/api/projec
 Implementation published as da8efaf in
 https://github.com/MathieuRietman/foundry-bootcamp/pull/2.
 The PR remains open and is not merged without an approving review.
+
+## 14. Deployment-owned Continuous Evaluation and Consolidated Source
+
+The user approved continuous evaluation only for the ordinary lab5 support
+agent after the service rejected evaluation rules for the managed Copilot
+harness. Deployment now requires the support evaluation ID, enabled rule ID,
+judge deployment name and explicit Copilot unsupported status before publishing
+outputs. It reuses unchanged assets and preserves earlier evaluation history.
+
+A complete repository deployment with BOOTCAMP_VERIFY_LAB5=true succeeded on
+2026-11-29 before the policy addition below. It verified both Blob knowledge
+sources and vector coverage, native knowledge retrieval with references,
+Functions MCP schemas, all 40 supplied support-call IDs and skill references.
+Existing resources, participant records and all four model definitions and
+capacities were preserved. Support v2, Copilot v3 and toolbox v1 were reused.
+
+The real notebook H1 query completed on both agents. Copilot returned an internal
+rate_limit_exceeded failure, then completed after one bounded 60-second retry.
+The final dataset loops now handle both HTTP 429 exceptions and returned
+rate-limit failures without counting failed responses as successes. Initial
+two-turn tests remain outside this retry behavior; no approvals were submitted.
+
+Support response resp_01bafe8add7f2847006b0c402c917c819083d543e8750f7408
+was automatically graded by
+continuousevalrun_67c6e8dd-3204-414a-96a3-9f8a4e55ca72:
+coherence 4.0 and fluency 3.0, with no errored items. The enabled rule samples
+100 percent, capped at two runs/hour, using bootcamp-judge. Copilot does not
+receive automatic quality scores; the owned unused trial suite was clearly
+labeled unsupported without deleting it.
+
+The restored safety stash remains 24c4d7774d1b7d25eacc1b0074c423c9fea086ff.
+All meaningful restored source changes are consolidated on
+deployment/lab5-continuous-evaluation, including the user's root dependency
+manifest/lock move and manual notebook/configuration edits. Ignored credentials,
+environments, caches and session verification artifacts are excluded. Earlier
+PRs 1 and 2 were merged by the user; the unpublished branch was aligned with
+that main history without changing the staged source tree.
+
+## 15. Resource-group Model Governance Policies
+
+Both built-in assignments are now part of foundry-core.bicep, at the deployed
+resource-group scope and before either Foundry account:
+
+- foundry-model-eligibility: definition 8791d062-ba96-4c34-b604-8538f7e30ca0,
+  Deny, denyPreviewModels=true and onlyAllowDirectFromAzure=true.
+- foundry-approved-models: definition aafe3651-cb78-4f68-9f81-e7e41509110f,
+  Deny, publishers OpenAI and Mistral AI, with no asset-ID exceptions.
+
+These settings follow the user's foundry-lab003 test, except that the Open AI
+publisher label was corrected to the canonical OpenAI identifier. The actual
+Foundry deployment API reports OpenAI for the primary models, matching
+Microsoft's documented policy example. Both exact assignments and their
+parameters were read back in foundry-labxxx. They are unconditional when lab5
+is skipped and do not grant additional participant permissions.
+
+Provider validation and incremental what-if passed with no deletions. Focused
+policy/scope/order and existing model-architecture regressions passed, alongside
+the evaluation/hook tests, seven notebook tests, CLI traffic regressions, Ruff
+and content-pack validation.
+
+The policy-enhanced model updates were initially denied by the approved-models
+policy. After the documented minimum 15-minute propagation window for the
+corrected publisher, the entire repository deployment succeeded, including all
+opt-in knowledge/MCP/seed/skill checks. Final ARM readback reports Succeeded and
+both exact assignments remain Deny / Default. No policy was disabled, no
+asset-ID exception was added, and existing resources, participant records and
+all four model definitions/capacities were preserved.
+
+The support evaluation ID, enabled rule, ordinary v2, Copilot v3 and toolbox v1
+were reused. Consolidated source was published as 88f4094 in PR 3; this final
+verification record completes its draft verification gate. At least one
+approving review remains required before merge.

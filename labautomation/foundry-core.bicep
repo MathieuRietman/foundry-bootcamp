@@ -60,6 +60,49 @@ var storageBlobDataContributorRoleId = subscriptionResourceId('Microsoft.Authori
 var storageBlobDataReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')
 var provisionerIsParticipant = contains(map(participantObjectIds, participantId => toLower(participantId)), toLower(provisionerObjectId))
 
+resource modelEligibilityPolicy 'Microsoft.Authorization/policyAssignments@2024-04-01' = {
+  name: 'foundry-model-eligibility'
+  properties: {
+    displayName: 'Foundry model deployments should meet eligibility requirements'
+    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions', '8791d062-ba96-4c34-b604-8538f7e30ca0')
+    enforcementMode: 'Default'
+    parameters: {
+      effect: {
+        value: 'Deny'
+      }
+      denyPreviewModels: {
+        value: true
+      }
+      onlyAllowDirectFromAzure: {
+        value: true
+      }
+    }
+  }
+}
+
+resource approvedModelsPolicy 'Microsoft.Authorization/policyAssignments@2024-04-01' = {
+  name: 'foundry-approved-models'
+  properties: {
+    displayName: 'Foundry model deployments should only use approved models'
+    policyDefinitionId: tenantResourceId('Microsoft.Authorization/policyDefinitions', 'aafe3651-cb78-4f68-9f81-e7e41509110f')
+    enforcementMode: 'Default'
+    parameters: {
+      effect: {
+        value: 'Deny'
+      }
+      allowedPublishers: {
+        value: [
+          'OpenAI'
+          'Mistral AI'
+        ]
+      }
+      allowedAssetIds: {
+        value: []
+      }
+    }
+  }
+}
+
 resource account 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: accountName
   location: location
@@ -76,6 +119,10 @@ resource account 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
     disableLocalAuth: true
     publicNetworkAccess: 'Enabled'
   }
+  dependsOn: [
+    modelEligibilityPolicy
+    approvedModelsPolicy
+  ]
 }
 
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
@@ -189,6 +236,10 @@ resource secondaryAccount 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
     disableLocalAuth: true
     publicNetworkAccess: 'Enabled'
   }
+  dependsOn: [
+    modelEligibilityPolicy
+    approvedModelsPolicy
+  ]
 }
 
 resource secondaryProject 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {

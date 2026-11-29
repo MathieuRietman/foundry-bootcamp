@@ -262,7 +262,9 @@ if ($enableLab5) {
     if ($lab5Values -isnot [hashtable]) { throw 'Lab5 provisioning returned no verified outputs. No credentials were published.' }
     foreach ($key in @('Lab5SupportAgentName', 'Lab5SupportAgentVersion', 'Lab5CopilotAgentName',
         'Lab5CopilotAgentVersion', 'Lab5KbIndexName', 'Lab5PolicyIndexName',
-        'Lab5FunctionAppName', 'Lab5KnowledgeMcpEndpoint', 'Lab5CallsMcpEndpoint')) {
+        'Lab5FunctionAppName', 'Lab5KnowledgeMcpEndpoint', 'Lab5CallsMcpEndpoint',
+        'Lab5SupportEvaluationId', 'Lab5SupportEvaluationRuleId',
+        'Lab5CopilotEvaluationStatus', 'Lab5EvaluationJudgeDeploymentName')) {
         if (-not $lab5Values.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($lab5Values[$key])) {
             throw "Lab5 provisioning is missing '$key'. No credentials were published."
         }

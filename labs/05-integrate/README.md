@@ -30,10 +30,14 @@ models across your subscription.
   equivalent role) is needed for agent-level and subscription costs; Foundry
   User alone does not grant cost access. Ask the organizer about missing
   permissions; do not assign yourself roles or switch to API keys.
-- **Continuous evaluation:** the organizer is expected to have enabled an
-  evaluation rule and configured a judge deployment and the project identity's
-  permissions. You verify that configuration in this lab; neither traffic
-  route enables evaluation. A missing rule is not a passing score.
+- **Continuous evaluation:** deployment enables a response-completed rule for
+  `lab5-support-agent`, using **coherence** and **fluency** with `bootcamp-judge`.
+  Sampling is **100%**, capped at **2 evaluation runs per hour**.
+  The deployment configures the project identity's model access and verifies
+  its enabled rule before reporting success. Neither traffic route enables
+  evaluation. A missing support-agent rule is a deployment problem, not a passing
+  score. The **Copilot managed harness does not support evaluation rules**;
+  its traffic, conversations, traces, monitoring and costs remain available.
 - **Costs:** both traffic routes make paid model/tool requests. Existing
   continuous evaluation can add judge calls. Search, tool services and telemetry
   can have separate charges. Start with one round and run **one** traffic route.
@@ -47,21 +51,17 @@ not yet been verified end to end in the participant environment.
 
 ### 1. Open the lab and sign in
 
-In VS Code, open the extracted Student ZIP folder. Open a **PowerShell 7**
-terminal (`pwsh`, not Windows PowerShell 5.1). All terminal commands below run
+In VS Code, open the **repository root**. Open a **PowerShell 7**
+terminal (`pwsh`). All terminal commands below run
 in that same terminal. Azure CLI (`az`), uv and azd are command-line programs
 called from PowerShell; you do not need a separate shell or the Azure
 PowerShell `Az` modules.
 
-**Only from the ZIP/repository root**, enter the lab folder:
-
-```powershell
-cd .\labs\05-integrate
-```
-
-**Already in `labs\05-integrate`? Skip `cd`.** Running it again would look for
-the nonexistent nested folder `labs\05-integrate\labs\05-integrate`.
-The remaining commands assume you are in the lab folder.
+The notebook route needs the root `pyproject.toml` and `uv.lock`. MicroHack's
+Student ZIP omits root files: use the full repository checkout, or ask the
+organizer to supply those two files. The PowerShell route also works from the
+extracted Student ZIP without Python dependencies. Start both routes at the
+ZIP/repository root.
 
 Replace the quoted placeholders with your organizer-provided IDs, then sign in:
 
@@ -80,7 +80,8 @@ Confirm that the output and portal show the same tenant and subscription.
 Open the lab's `.env` in VS Code:
 
 ```powershell
-code .\.env
+cd ./labs/05-integrate
+code ./.env
 ```
 
 If it does not exist, create and save it with the setting below. Use
@@ -101,13 +102,16 @@ passwords or API keys, and do not commit `.env`.
 
 **Route A - Jupyter notebook (recommended).** In the same lab terminal:
 
+**Return to the root of the foundry-bootcamp workspace:**
+
 ```powershell
-uv sync --project ..\..
-code .\notebooks\00-agent-test-traffic.ipynb
+cd ../..
+uv sync
+cd ./labs/05-integrate
+code ./notebooks/00-agent-test-traffic.ipynb
 ```
 
-`--project ..\..` selects the ZIP/repository root while keeping your terminal
-in `labs\05-integrate`. This resolves dependencies from the **root
+This resolves dependencies from the **root
 `pyproject.toml`** and creates or updates **`.venv` at the root**, including the
 Foundry SDK and Jupyter kernel. It creates or updates the root `uv.lock`.
 No global Python installation is modified. If your terminal is already at the
@@ -118,15 +122,14 @@ choose **`<repository-root>\.venv\Scripts\python.exe`**, not a `.venv` inside
 the lab folder. Keep the repository root open as your VS Code workspace.
 If it is not listed, refresh the environment list or use
 **Python: Select Interpreter > Enter interpreter path** to select that
-executable, then select it as the notebook kernel. Keep the default `ROUNDS = 1` and
-`INTERVAL_SECONDS = 5`. Continue with step 1 below.
+executable, then select it as the notebook kernel.
 
 **Route B - PowerShell / azd.** Skip the Python installation and prepare azd:
 
 ```powershell
 azd extension install microsoft.foundry
 azd auth login --tenant-id "<participant-tenant-id>" --use-device-code
-.\generate-traffic.ps1 -DryRun
+./generate-traffic.ps1 -DryRun
 ```
 
 The dry run prints the request plan without sending traffic. Continue with
@@ -177,7 +180,8 @@ ID** from the output where available. In azd output, also keep any invocation
 or session identifier; do not confuse it with a Conversation ID. Select **Stop**
 in Jupyter or press **Ctrl+C** in PowerShell to stop new requests. An in-flight
 request can continue server-side. Only the **dataset traffic loop** retries
-429 (Too Many Requests) errors: it prints and counts each rate limit, waits
+429 (Too Many Requests) errors, including returned `rate_limit_exceeded`
+responses: it prints and counts each rate limit, waits
 60 seconds, and retries the failed request up to three times. Completed
 questions are not replayed. The summary reports completed dataset requests
 and 429 responses separately. Retries can add cloud requests and waiting time.
@@ -236,8 +240,8 @@ Conversation ID in the trace list / User view.
    Review **token usage**, **latency** and **run success rate**. Open a
    failed or slow run's trace where available. Successful execution is not
    the same as a correct answer.
-2. Select the **gear icon / Monitor settings**. Under **Recurring
-   evaluations**, find the organizer's rule. Confirm that it is enabled and
+2. Select **lab5-support-agent**, then the **gear icon / Monitor settings**.
+   Under **Recurring evaluations**, find `lab5-support-agent-continuous`. Confirm that it is enabled and
    inspect whether its trigger is **continuous** or **scheduled**, its target,
    evaluator names, judge deployment, sampling and limits where shown.
    Record the actual settings; do not assume that every request is graded.
@@ -250,10 +254,10 @@ Conversation ID in the trace list / User view.
 4. Compare the judged response with its trace. Record invocation failures,
    skipped evaluations and missing scores separately from judge **Fail**.
    A chart with no samples is not a zero score or a pass.
-5. Check Copilot separately. A rule on one agent does not automatically
-   cover the other. If the rule is absent, disabled, scheduled for later or
-   has no eligible samples yet, record that and ask the organizer. Continue
-   the portal tour rather than repeatedly generating paid traffic.
+5. Check Copilot separately. Its managed harness is **not supported for
+   evaluation rules**, so no recurring rule or quality scores are expected.
+   Inspect its traces, run metrics and costs instead. Do not create a replacement
+   rule or generate more paid traffic to try to produce unsupported scores.
 
 See [Agent Monitoring Dashboard](https://learn.microsoft.com/azure/foundry/observability/how-to/how-to-monitor-agents-dashboard)
 and [Continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation).

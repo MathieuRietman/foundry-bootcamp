@@ -113,12 +113,8 @@ function Sync-SupportToolbox([hashtable]$Config) {
     if (-not (Test-LabContains $actual $expected)) { throw 'Published toolbox configuration differs.' }
     $current = Invoke-LabRequest $Config GET "$base`?api-version=v1"
     if ([string]$current.default_version -ne [string]$matching.version) {
-        $oldUserAgent = $env:AZURE_DEV_USER_AGENT
-        try {
-            $env:AZURE_DEV_USER_AGENT = 'microsoft_foundry_skill'
-            $null = Invoke-LabCli azd @('ai', 'toolbox', 'publish', $name, [string]$matching.version,
-                '--project-endpoint', $Config.AZURE_AI_PROJECT_ENDPOINT, '--no-prompt')
-        } finally { $env:AZURE_DEV_USER_AGENT = $oldUserAgent }
+        $null = Invoke-LabCli azd @('ai', 'toolbox', 'publish', $name, [string]$matching.version,
+            '--project-endpoint', $Config.AZURE_AI_PROJECT_ENDPOINT, '--no-prompt')
     }
     $endpoint = "$base/versions/$($matching.version)/mcp?api-version=v1"
     $connectionName = "$name-v$($matching.version)"
@@ -191,11 +187,9 @@ function Sync-Skills([hashtable]$Config) {
 }
 
 function Deploy-Copilot([hashtable]$Config) {
-    $oldUserAgent = $env:AZURE_DEV_USER_AGENT
     $oldManagedHarness = $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS
     Push-Location $PSScriptRoot
     try {
-        $env:AZURE_DEV_USER_AGENT = 'microsoft_foundry_skill'
         $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS = 'true'
         Sync-Skills $Config
         $agent = Get-AgentDefinition $Config 'support-agent-copilot.json'
@@ -234,7 +228,6 @@ function Deploy-Copilot([hashtable]$Config) {
         return $saved
     } finally {
         Pop-Location
-        $env:AZURE_DEV_USER_AGENT = $oldUserAgent
         $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS = $oldManagedHarness
     }
 }
@@ -252,6 +245,107 @@ function Test-Lab5Runtime([hashtable]$Config, [object[]]$Records) {
     Test-LabCallSeed $Config $headers $Records
 }
 
+function Get-Lab5EvaluationRule([hashtable]$Config, [string]$Uri, [hashtable]$Headers) {
+    try { return Invoke-LabRequest $Config GET $Uri -Headers $Headers -AllowMissing }
+    catch {
+        # The preview service also reports a missing rule as HTTP 400.
+        if ($_.Exception.Message -notmatch 'HTTP 400\b' -or
+            $_.Exception.Message -notmatch '"code"\s*:\s*"EvaluationRuleRequestNotFound"') { throw }
+        return $null
+    }
+}
+
+function Sync-Lab5Evaluations([hashtable]$Config) {
+    $headers = @{ 'Foundry-Features' = 'Evaluations=V1Preview' }
+    $endpoint = $Config.AZURE_AI_PROJECT_ENDPOINT
+    $owner = 'foundry-bootcamp-lab5'
+    $description = "Managed by $owner deployment."
+    $accountId = ($Config.AZURE_AI_PROJECT_RESOURCE_ID -split '/projects/')[0]
+    $judge = Invoke-LabRequest $Config GET (
+        "https://management.azure.com$accountId/deployments/$($Config.JUDGE_MODEL_DEPLOYMENT_NAME)?api-version=2025-06-01")
+    if (-not $judge -or $judge.properties.provisioningState -ne 'Succeeded') {
+        throw 'Lab5 continuous evaluation requires the deployed judge model.'
+    }
+    $criteria = @(
+        foreach ($name in @('coherence', 'fluency')) {
+            $catalog = Invoke-LabRequest $Config GET (
+                "$endpoint/evaluators/builtin.$name/versions?api-version=v1&type=builtin&limit=1") -Headers $headers
+            if (-not $catalog -or -not $catalog.value.Count) {
+                throw "Lab5 evaluator 'builtin.$name' is unavailable."
+            }
+            @{
+                type = 'azure_ai_evaluator'; name = $name; evaluator_name = "builtin.$name"
+                initialization_parameters = @{ deployment_name = $Config.JUDGE_MODEL_DEPLOYMENT_NAME }
+                data_mapping = @{ query = '{{item.query}}'; response = '{{item.response}}' }
+            }
+        }
+    )
+    $values = @{
+        Lab5EvaluationJudgeDeploymentName = $Config.JUDGE_MODEL_DEPLOYMENT_NAME
+        Lab5CopilotEvaluationStatus = 'NotSupportedManagedHarness'
+    }
+    foreach ($agent in @(
+        @{ Name = 'lab5-support-agent'; Prefix = 'Lab5Support' }
+    )) {
+        $ruleId = "$($agent.Name)-continuous"
+        $ruleUrl = "$endpoint/evaluationrules/$ruleId`?api-version=v1"
+        $rule = Get-Lab5EvaluationRule $Config $ruleUrl $headers
+        if ($rule -and $rule['description'] -cne $description) {
+            throw "Existing evaluation rule '$ruleId' is not owned by lab5."
+        }
+        $desiredEval = @{
+            name = "$($agent.Name) continuous evaluation"
+            metadata = @{ bootcamp = $owner; agent_name = $agent.Name }
+            data_source_config = @{ type = 'azure_ai_source'; scenario = 'responses' }
+            testing_criteria = $criteria
+        }
+        $evaluation = $null
+        if ($rule) {
+            $evalId = [uri]::EscapeDataString([string]$rule.action.evalId)
+            $evaluation = Invoke-LabRequest $Config GET "$endpoint/openai/evals/$evalId`?api-version=v1" `
+                -Headers $headers
+            if (-not $evaluation -or -not (Test-LabContains $evaluation.metadata $desiredEval.metadata)) {
+                throw "Existing evaluation for '$($agent.Name)' is not owned by lab5."
+            }
+        }
+        if (-not $evaluation -or -not (Test-LabContains $evaluation $desiredEval)) {
+            # Preserve prior evaluation results when the deployed criteria change.
+            $evaluation = Invoke-LabRequest $Config POST "$endpoint/openai/evals?api-version=v1" `
+                $desiredEval -Headers $headers
+        }
+        if (-not $evaluation -or -not $evaluation['id'] -or
+            -not (Test-LabContains $evaluation $desiredEval)) {
+            throw "Published evaluation for '$($agent.Name)' differs."
+        }
+        $desiredRule = @{
+            displayName = "$($agent.Name) continuous evaluation"; description = $description
+            action = @{
+                type = 'continuousEvaluation'; evalId = $evaluation.id
+                samplingRate = 100; maxHourlyRuns = 2
+            }
+            eventType = 'responseCompleted'; filter = @{ agentName = $agent.Name }; enabled = $true
+        }
+        if (-not $rule -or -not (Test-LabContains $rule $desiredRule)) {
+            $null = Invoke-LabRequest $Config PUT $ruleUrl $desiredRule -Headers $headers
+        }
+        $deadline = (Get-Date).AddMinutes(5)
+        do {
+            $saved = Get-Lab5EvaluationRule $Config $ruleUrl $headers
+            if ($saved -and $saved['provisioningStatus'] -notin @('Creating', 'Updating')) { break }
+            if ((Get-Date) -ge $deadline) { throw "Evaluation rule '$ruleId' did not finish provisioning." }
+            Start-Sleep -Seconds 5
+        } while ($true)
+        if (-not (Test-LabContains $saved $desiredRule) -or $saved['provisioningStatus'] -eq 'Failed') {
+            throw "Continuous evaluation rule '$ruleId' is not enabled with the deployed settings."
+        }
+        $values["$($agent.Prefix)EvaluationId"] = $evaluation.id
+        $values["$($agent.Prefix)EvaluationRuleId"] = $ruleId
+        Write-Host "Continuous evaluation enabled for $($agent.Name): coherence + fluency, 100% sampling, at most 2 runs/hour."
+    }
+    Write-Host 'Copilot managed harness: evaluation rules are not supported; traffic, traces, monitoring and costs remain available.'
+    return $values
+}
+
 $context = Get-AzContext
 $config = @{
     AZURE_TENANT_ID = $context.Tenant.Id; AZURE_SUBSCRIPTION_ID = $SubscriptionId
@@ -267,6 +361,7 @@ $config = @{
     DATE_TIME_MCP_ENDPOINT = $Outputs.McpServerUrl
     CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = $Outputs.Lab5GuardrailResourceId
     MODEL_DEPLOYMENT_NAME = $Outputs.ChatDeploymentName
+    JUDGE_MODEL_DEPLOYMENT_NAME = $Outputs.JudgeDeploymentName
     EMBEDDING_MODEL_DEPLOYMENT_NAME = $Outputs.EmbeddingDeploymentName
     KNOWLEDGE_PUBLIC_ACCESS_APPROVED = 'true'
     VERIFY_LAB5 = $env:BOOTCAMP_VERIFY_LAB5 -ceq 'true'
@@ -323,7 +418,8 @@ try {
         throw 'Published support-agent definition differs.'
     }
     $copilot = Deploy-Copilot $config
-    @{
+    $evaluationValues = Sync-Lab5Evaluations $config
+    $result = @{
         Lab5ProjectEndpoint = $Outputs.Lab5ProjectEndpoint
         Lab5SupportAgentName = 'lab5-support-agent'; Lab5SupportAgentVersion = [string]$support.version
         Lab5CopilotAgentName = 'lab5-support-agent-copilot'; Lab5CopilotAgentVersion = [string]$copilot.version
@@ -337,6 +433,8 @@ try {
         Lab5GuardrailResourceId = $config.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID
         Lab5FunctionAppName = $Outputs.Lab5FunctionAppName
     }
+    foreach ($name in $evaluationValues.Keys) { $result[$name] = $evaluationValues[$name] }
+    return $result
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }
