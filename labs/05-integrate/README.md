@@ -102,18 +102,23 @@ passwords or API keys, and do not commit `.env`.
 **Route A - Jupyter notebook (recommended).** In the same lab terminal:
 
 ```powershell
-uv sync
+uv sync --project ..\..
 code .\notebooks\00-agent-test-traffic.ipynb
 ```
 
-This resolves the notebook dependencies from `pyproject.toml` and creates or
-updates the lab's `.venv`, including the Foundry SDK and Jupyter kernel. It
-uses `uv.lock` and updates it if the manifest or registry configuration has
-changed. No global Python installation is modified.
+`--project ..\..` selects the ZIP/repository root while keeping your terminal
+in `labs\05-integrate`. This resolves dependencies from the **root
+`pyproject.toml`** and creates or updates **`.venv` at the root**, including the
+Foundry SDK and Jupyter kernel. It creates or updates the root `uv.lock`.
+No global Python installation is modified. If your terminal is already at the
+root, use `uv sync` without `--project`.
 
 In the notebook toolbar, select **Select Kernel > Python Environments** and
-choose this lab's `.venv\Scripts\python.exe`. Do not select a similarly named
-environment from another folder. Keep the default `ROUNDS = 1` and
+choose **`<repository-root>\.venv\Scripts\python.exe`**, not a `.venv` inside
+the lab folder. Keep the repository root open as your VS Code workspace.
+If it is not listed, refresh the environment list or use
+**Python: Select Interpreter > Enter interpreter path** to select that
+executable, then select it as the notebook kernel. Keep the default `ROUNDS = 1` and
 `INTERVAL_SECONDS = 5`. Continue with step 1 below.
 
 **Route B - PowerShell / azd.** Skip the Python installation and prepare azd:
@@ -344,7 +349,7 @@ and [Subscription costs](https://learn.microsoft.com/azure/foundry/how-to/view-s
 
 | Symptom | Action |
 |---|---|
-| Missing Python module or wrong kernel | Select the lab's `.venv\Scripts\python.exe`, rerun the installation command, restart the kernel and run from the top |
+| Missing Python module or wrong kernel | Select `<repository-root>\.venv\Scripts\python.exe`; from `labs\05-integrate`, rerun `uv sync --project ..\..`, restart the kernel and run from the top |
 | Missing or example project endpoint | Edit the lab's `.env`; use the lab 5 project overview's endpoint, then rerun setup |
 | Agent not found / no saved version | Check project and agent names; ask the organizer to restore prepared assets, not deploy a replacement |
 | Azure CLI or azd 401/403 | Check tenant, subscription and the relevant login; azd has its own login. Ask the organizer to verify access |
