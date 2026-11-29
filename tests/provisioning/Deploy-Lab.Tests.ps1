@@ -28,10 +28,16 @@ BeforeAll {
             $TemplateParameterObject, $DeploymentNamePrefix)
     }
     function Get-CompiledCore {
+        param([switch]$IncludeLab5)
         $compiled = Join-Path $TestDrive "core-$([guid]::NewGuid()).json"
         & az bicep build --file (Join-Path $PSScriptRoot '..\..\labautomation\foundry-core.bicep') --outfile $compiled --only-show-errors
         if ($LASTEXITCODE -ne 0) { throw 'Bicep compilation failed' }
-        @{ Text = Get-Content $compiled -Raw; Arm = Get-Content $compiled -Raw | ConvertFrom-Json -AsHashtable }
+        $text = Get-Content $compiled -Raw
+        $arm = $text | ConvertFrom-Json -AsHashtable
+        if (-not $IncludeLab5) {
+            $arm.resources = @($arm.resources | Where-Object { $_['condition'] -notmatch "parameters\('enableLab5'\)" })
+        }
+        @{ Text = $text; Arm = $arm }
     }
     function Get-RoleGrants($Arm) {
         foreach ($grant in @($Arm.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments')) {
@@ -102,6 +108,8 @@ Describe 'Shared baseline dataset' {
 Describe 'MicroHack Foundry provisioning hook' {
     BeforeEach {
         $script:PreviousOptIn = $env:BOOTCAMP_ORGANIZER_INITIAL_PROVISIONING
+        $script:PreviousSkipLab5 = $env:BOOTCAMP_SKIP_LAB5
+        $env:BOOTCAMP_SKIP_LAB5 = 'true'
         $env:BOOTCAMP_ORGANIZER_INITIAL_PROVISIONING = 'true'
         $script:Inputs = @{
             DeploymentType = 'resourcegroup'
@@ -199,12 +207,114 @@ Describe 'MicroHack Foundry provisioning hook' {
 
     AfterEach {
         $env:BOOTCAMP_ORGANIZER_INITIAL_PROVISIONING = $script:PreviousOptIn
+        $env:BOOTCAMP_SKIP_LAB5 = $script:PreviousSkipLab5
         Remove-Variable -Name ProvisioningTestDataPlane -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'rejects missing platform regions before contacting Azure' {
         { & $script:Hook -DeploymentType resourcegroup -SubscriptionId 'sub' -ResourceGroupName 'participant' } |
             Should -Throw '*PreferredLocation must contain at least one platform-supplied region*'
+    }
+
+    It 'enables integrated lab5 by default and refuses to publish incomplete deployment outputs' {
+        $env:BOOTCAMP_SKIP_LAB5 = $null
+        { & $script:Hook @script:Inputs } | Should -Throw '*missing required output*Lab5*'
+        Should -Invoke Invoke-MhhDeploymentWithRegionFallback -Times 1 -Exactly -ParameterFilter {
+            $TemplateParameterObject.enableLab5 -eq $true
+        }
+    }
+
+    It 'provisions lab5 exactly once after all evaluation outputs are validated' {
+        $env:BOOTCAMP_SKIP_LAB5 = $null
+        $staged = Join-Path $TestDrive 'single-lab5'
+        Copy-Item (Join-Path $PSScriptRoot '..\..\labautomation') $staged -Recurse
+        $global:Lab5ProvisionCount = 0
+        Set-Content (Join-Path $staged 'lab5\provision-lab5.ps1') @'
+param($Outputs, $SubscriptionId, $ResourceGroupName)
+$global:Lab5ProvisionCount++
+@{
+    Lab5SupportAgentName = 'lab5-support-agent'; Lab5SupportAgentVersion = '1'
+    Lab5CopilotAgentName = 'lab5-support-agent-copilot'; Lab5CopilotAgentVersion = '1'
+    Lab5KbIndexName = 'kb'; Lab5PolicyIndexName = 'policies'
+    Lab5FunctionAppName = 'function'; Lab5KnowledgeMcpEndpoint = 'https://knowledge.example/mcp'
+    Lab5CallsMcpEndpoint = 'https://calls.example/mcp'
+}
+'@
+        Mock Invoke-MhhDeploymentWithRegionFallback {
+            @{
+                Success = $true; LocationUsed = 'region-first'
+                Outputs = @{
+                    FoundryProjectEndpoint = 'https://foundry.example/api/projects/bootcamp'
+                    FoundryProjectResourceId = '/subscriptions/sub/resourceGroups/participant/providers/Microsoft.CognitiveServices/accounts/foundry/projects/bootcamp'
+                    ChatDeploymentName = 'bootcamp-chat'; JudgeDeploymentName = 'bootcamp-judge'
+                    EmbeddingDeploymentName = 'bootcamp-embedding'
+                    SecondaryFoundryProjectEndpoint = 'https://foundry-alt.example/api/projects/bootcamp'
+                    SecondaryChatDeploymentName = 'bootcamp-chat-nano'
+                    McpServerUrl = 'https://mcp.example/mcp'; McpConnectionName = 'bootcamp-date-time'
+                    SearchEndpoint = 'https://srch.example.search.windows.net'
+                    StorageAccountName = 'stexample'; StorageBaselineContainerName = 'baseline'
+                    StorageAccountResourceId = '/storage'; FoundryAccountName = 'foundry'
+                    Lab5ProjectEndpoint = 'https://foundry.example/api/projects/lab5'; Lab5ProjectResourceId = '/lab5'
+                    Lab5FunctionAppName = 'function'; Lab5FunctionAppResourceId = '/function'
+                    Lab5CallsMcpEndpoint = 'https://calls.example/mcp'
+                    Lab5KnowledgeMcpEndpoint = 'https://knowledge.example/mcp'
+                }
+            }
+        }
+        try {
+            $credentials = @(& (Join-Path $staged 'deploy-lab.ps1') @script:Inputs)
+            $global:Lab5ProvisionCount | Should -Be 1
+            ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5SupportAgentName' }).HackboxCredential.value |
+                Should -Be 'lab5-support-agent'
+        } finally {
+            Remove-Variable Lab5ProvisionCount -Scope Global
+        }
+    }
+
+    It 'adds lab5 without duplicating shared services or model deployments' {
+        $arm = (Get-CompiledCore -IncludeLab5).Arm
+        @($arm.resources | Where-Object type -eq 'Microsoft.Storage/storageAccounts').Count | Should -Be 1
+        @($arm.resources | Where-Object type -eq 'Microsoft.Search/searchServices').Count | Should -Be 1
+        @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments').Count | Should -Be 4
+        $project = $arm.resources | Where-Object {
+            $_.type -eq 'Microsoft.CognitiveServices/accounts/projects' -and $_.name -match "'lab5'"
+        }
+        $project.condition | Should -Be "[parameters('enableLab5')]"
+        $project.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]"
+        $clock = @($arm.resources | Where-Object {
+            $_.type -eq 'Microsoft.CognitiveServices/accounts/projects/connections' -and
+            $_.name -match "'lab5'" -and $_.name -match "'lab5-bootcamp-date-time'"
+        })
+        $clock.Count | Should -Be 1
+        $clock[0].condition | Should -Be "[parameters('enableLab5')]"
+        $clock[0].properties.authType | Should -Be 'None'
+        @($arm.resources | Where-Object type -eq 'Microsoft.App/containerApps').Count | Should -Be 1
+        $policy = @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/raiPolicies')
+        $policy.Count | Should -Be 1
+        $policy[0].condition | Should -Be "[parameters('enableLab5')]"
+        $policy[0].properties.mode | Should -Be 'Blocking'
+        $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), 'bootcamp-judge')]"
+        $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects/connections', variables('accountName'), 'lab5', 'lab5-bootcamp-date-time')]"
+        foreach ($model in @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments')) {
+            $model.properties['raiPolicyName'] | Should -Not -Be 'customer-support-guardrail'
+        }
+        $chat = $arm.resources | Where-Object { $_.type -eq 'Microsoft.CognitiveServices/accounts/deployments' -and $_.properties.model.name -eq 'gpt-5.4-mini' }
+        $chat.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), 'lab5')]"
+        $app = $arm.resources | Where-Object type -eq 'Microsoft.Web/sites'
+        $app.properties.functionAppConfig.deployment.storage.value | Should -Match "lab5-function-deployments.*Microsoft.Storage/storageAccounts"
+        $app.properties.functionAppConfig.deployment.storage.authentication.type | Should -Be 'SystemAssignedIdentity'
+        $app.properties.httpsOnly | Should -BeTrue
+        $app.tags | Should -Match 'existingFunctionAppTags'
+        $tableGrant = @(Get-RoleGrants $arm | Where-Object { $_.Role -match '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3' })
+        $tableGrant.Count | Should -Be 2
+        foreach ($grant in $tableGrant) { $grant.Scope | Should -Match 'tableServices/tables.*SupportCalls' }
+        $skillBlobGrant = @(Get-RoleGrants $arm | Where-Object {
+            $_.Role -match 'ba92f5b4-2d11-453d-a403-e96b0029c9fe' -and $_.Principal -match "'lab5'"
+        })
+        $skillBlobGrant.Count | Should -Be 1
+        $skillBlobGrant[0].Scope | Should -Be "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+        $skillBlobGrant[0].PrincipalType | Should -Be 'ServicePrincipal'
+        ($arm.outputs.Keys -join ',') | Should -Not -Match 'Key|Secret|Token'
     }
 
     It 'uses the platform helper in priority order for opted-in empty initial provisioning and publishes only successful public values' {
@@ -1082,7 +1192,7 @@ Describe 'MicroHack Foundry provisioning hook' {
         }
         ($account.name | Select-Object -Unique).Count | Should -Be 2
         $project = @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/projects')
-        $project.Count | Should -Be 2
+        $project.Count | Should -Be 3
         foreach ($item in $project) { $item.identity.type | Should -Be 'SystemAssigned' }
         @($project | Where-Object { $_.properties.displayName -eq 'Sir Prompts-a-Lot' }).Count | Should -Be 1
         @($project | Where-Object { $_.properties.displayName -eq 'Count Tokenstein' }).Count | Should -Be 1
