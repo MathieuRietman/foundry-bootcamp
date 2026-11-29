@@ -53,6 +53,7 @@ var lab5FunctionName = 'lab5-support-calls-${suffix}'
 // Azure AI User is now displayed as Foundry User; the built-in role ID is unchanged.
 var azureAiUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '53ca6127-db72-4b80-b1b0-d745d6d5456d')
 var monitoringMetricsPublisherRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')
+var monitoringReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '43d0d8ad-25c7-4714-9337-8ba259a9fe05')
 var searchServiceContributorRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7ca78c08-252a-4471-8644-bb5ff32d4ba0')
 var searchIndexDataContributorRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '8ebe5a00-799e-43f5-93ac-243d3dce84a7')
 var searchIndexDataReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '1407120a-92aa-4202-b7e9-c0e197c71c8f')
@@ -198,6 +199,26 @@ resource judge 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
   }
   dependsOn: [
     embedding
+  ]
+}
+
+resource lab5CopilotChat 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (enableLab5) {
+  parent: account
+  name: 'bootcamp-chat-test'
+  sku: {
+    name: 'GlobalStandard'
+    capacity: 10
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: 'gpt-6.1-terra'
+      version: '2026-10-26'
+    }
+    versionUpgradeOption: 'NoAutoUpgrade'
+  }
+  dependsOn: [
+    judge
   ]
 }
 
@@ -421,6 +442,16 @@ resource projectTraceIngestion 'Microsoft.Authorization/roleAssignments@2022-04-
   scope: insights
   properties: {
     roleDefinitionId: monitoringMetricsPublisherRoleId
+    principalId: project.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource projectTraceReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(insights.id, project.id, monitoringReaderRoleId)
+  scope: insights
+  properties: {
+    roleDefinitionId: monitoringReaderRoleId
     principalId: project.identity.principalId
     principalType: 'ServicePrincipal'
   }
@@ -697,7 +728,7 @@ resource lab5Project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' 
 resource lab5Guardrail 'Microsoft.CognitiveServices/accounts/raiPolicies@2026-09-01' = if (enableLab5) {
   parent: account
   name: 'customer-support-guardrail'
-  dependsOn: [judge, lab5DateTimeConnection]
+  dependsOn: [lab5CopilotChat, lab5DateTimeConnection]
   tags: { 'bootcamp-component': 'lab5-guardrail' }
   properties: {
     basePolicyName: 'Microsoft.DefaultV2'
@@ -901,6 +932,16 @@ resource lab5ProjectTelemetryAccess 'Microsoft.Authorization/roleAssignments@202
   }
 }
 
+resource lab5ProjectTraceReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableLab5) {
+  name: guid(insights.id, lab5Project.id, monitoringReaderRoleId)
+  scope: insights
+  properties: {
+    roleDefinitionId: monitoringReaderRoleId
+    principalId: lab5Project.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 resource lab5Telemetry 'Microsoft.CognitiveServices/accounts/projects/connections@2025-10-01-preview' = if (enableLab5) {
   parent: lab5Project
   name: 'lab5-telemetry'
@@ -933,6 +974,7 @@ resource lab5KnowledgeConnection 'Microsoft.CognitiveServices/accounts/projects/
 
 output Lab5ProjectEndpoint string = enableLab5 ? uri(account.properties.endpoints['AI Foundry API'], 'api/projects/lab5') : ''
 output Lab5ProjectResourceId string = enableLab5 ? lab5Project!.id : ''
+output Lab5CopilotChatDeploymentName string = enableLab5 ? lab5CopilotChat!.name : ''
 output Lab5FunctionAppName string = enableLab5 ? lab5Function!.name : ''
 output Lab5FunctionAppResourceId string = enableLab5 ? lab5Function!.id : ''
 output Lab5CallsMcpEndpoint string = enableLab5 ? 'https://${lab5Function!.properties.defaultHostName}/runtime/webhooks/mcp' : ''

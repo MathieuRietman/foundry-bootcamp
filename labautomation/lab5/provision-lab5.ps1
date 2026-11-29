@@ -17,7 +17,8 @@ function Get-AgentDefinition([hashtable]$Config, [string]$File) {
     $name = $source.name
     $source.Remove('name')
     $source.Remove('metadata')
-    $source.model = $Config.MODEL_DEPLOYMENT_NAME
+    $source.model = if ($File -eq 'support-agent-copilot.json') { $Config.COPILOT_MODEL_DEPLOYMENT_NAME }
+        else { $Config.MODEL_DEPLOYMENT_NAME }
     $source.rai_config.rai_policy_name = $Config.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID
     foreach ($tool in $source.tools) {
         if ($tool.type -ne 'mcp') { continue }
@@ -75,6 +76,64 @@ function Get-LabVersions([hashtable]$Config, [string]$Kind, [string]$Name) {
 
 function Get-AgentVersions([hashtable]$Config, [string]$Name) {
     Get-LabVersions $Config 'agents' $Name
+}
+
+function Get-SupportToolboxDefinition([hashtable]$Config) {
+    $definition = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'support-toolbox.json') -Raw |
+        ConvertFrom-Json -AsHashtable -Depth 100
+    $endpoints = @{
+        'knowledge-base' = $Config.KNOWLEDGE_BASE_MCP_ENDPOINT
+        'support-calls' = $Config.SUPPORT_CALLS_MCP_ENDPOINT
+        'bootcamp-date-time' = $Config.DATE_TIME_MCP_ENDPOINT
+    }
+    foreach ($tool in $definition.tools) { $tool.server_url = $endpoints[$tool.server_label] }
+    return $definition
+}
+
+function Test-SupportToolboxDefinition([hashtable]$Actual, [hashtable]$Expected) {
+    $actualDefinition = $Actual.Clone()
+    $expectedDefinition = $Expected.Clone()
+    $actualDefinition.tools = @($actualDefinition.tools | Sort-Object server_label)
+    $expectedDefinition.tools = @($expectedDefinition.tools | Sort-Object server_label)
+    return Test-LabContains $actualDefinition $expectedDefinition
+}
+
+function Sync-SupportToolbox([hashtable]$Config) {
+    $name = 'support-toolbox'
+    $base = "$($Config.AZURE_AI_PROJECT_ENDPOINT)/toolboxes/$name"
+    $desired = Get-SupportToolboxDefinition $Config
+    $matching = $null
+    foreach ($version in @(Get-LabVersions $Config 'toolboxes' $name)) {
+        if (-not $version.ContainsKey('metadata') -or -not $version.metadata -or
+            $version.metadata['bootcamp'] -ne 'foundry-bootcamp-lab5') {
+            throw 'Existing support-toolbox is not owned by lab5.'
+        }
+        if (Test-SupportToolboxDefinition $version $desired) { $matching = $version }
+    }
+    if (-not $matching) {
+        $matching = Invoke-LabRequest $Config POST "$base/versions?api-version=v1" $desired
+    }
+    if (-not $matching -or [string]$matching.version -notmatch '^[1-9][0-9]*$') {
+        throw 'Toolbox publication did not return a numeric version.'
+    }
+    $saved = Invoke-LabRequest $Config GET "$base/versions/$($matching.version)?api-version=v1"
+    if (-not $saved -or -not (Test-SupportToolboxDefinition $saved $desired)) {
+        throw 'Published toolbox configuration differs.'
+    }
+    $current = Invoke-LabRequest $Config GET "$base`?api-version=v1"
+    if ([string]$current.default_version -ne [string]$matching.version) {
+        $oldUserAgent = $env:AZURE_DEV_USER_AGENT
+        try {
+            $env:AZURE_DEV_USER_AGENT = 'microsoft_foundry_skill'
+            $null = Invoke-LabCli azd @('ai', 'toolbox', 'publish', $name, [string]$matching.version,
+                '--project-endpoint', $Config.AZURE_AI_PROJECT_ENDPOINT, '--no-prompt')
+        } finally { $env:AZURE_DEV_USER_AGENT = $oldUserAgent }
+    }
+    return @{
+        Lab5ToolboxName = $name
+        Lab5ToolboxVersion = [string]$matching.version
+        Lab5ToolboxMcpEndpoint = "$base/versions/$($matching.version)/mcp?api-version=v1"
+    }
 }
 
 function Test-AgentDefinition([hashtable]$Actual, [hashtable]$Expected) {
@@ -153,8 +212,9 @@ function Deploy-Copilot([hashtable]$Config) {
             AZURE_AI_PROJECT_RESOURCE_ID = $Config.AZURE_AI_PROJECT_RESOURCE_ID
             AZURE_AI_ACCOUNT_NAME = $Config.AZURE_AI_ACCOUNT_NAME
             AZURE_AI_PROJECT_NAME = 'lab5'
-            CALCULATOR_MODEL_DEPLOYMENT_NAME = $Config.MODEL_DEPLOYMENT_NAME
-            AZURE_AI_MODEL_DEPLOYMENT_NAME = $Config.MODEL_DEPLOYMENT_NAME
+            COPILOT_MODEL_DEPLOYMENT_NAME = $Config.COPILOT_MODEL_DEPLOYMENT_NAME
+            CALCULATOR_MODEL_DEPLOYMENT_NAME = $Config.COPILOT_MODEL_DEPLOYMENT_NAME
+            AZURE_AI_MODEL_DEPLOYMENT_NAME = $Config.COPILOT_MODEL_DEPLOYMENT_NAME
             KNOWLEDGE_BASE_MCP_ENDPOINT = $Config.KNOWLEDGE_BASE_MCP_ENDPOINT
             SUPPORT_CALLS_MCP_ENDPOINT = $Config.SUPPORT_CALLS_MCP_ENDPOINT
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = $Config.CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID
@@ -300,6 +360,7 @@ $config = @{
     DATE_TIME_MCP_ENDPOINT = $Outputs.McpServerUrl
     CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = $Outputs.Lab5GuardrailResourceId
     MODEL_DEPLOYMENT_NAME = $Outputs.ChatDeploymentName
+    COPILOT_MODEL_DEPLOYMENT_NAME = $Outputs.Lab5CopilotChatDeploymentName
     JUDGE_MODEL_DEPLOYMENT_NAME = $Outputs.JudgeDeploymentName
     EMBEDDING_MODEL_DEPLOYMENT_NAME = $Outputs.EmbeddingDeploymentName
     KNOWLEDGE_PUBLIC_ACCESS_APPROVED = 'true'
@@ -341,6 +402,7 @@ try {
         Publish-LabFunction $config $zip
     }
     Sync-LabMcpConnection $config
+    $toolboxValues = Sync-SupportToolbox $config
     Test-Lab5Runtime $config $records
     $null = Update-AzTag -ResourceId $config.SUPPORT_CALLS_FUNCTION_APP_RESOURCE_ID `
         -Tag @{ 'bootcamp-package-sha256' = $hash } -Operation Merge
@@ -361,6 +423,7 @@ try {
         Lab5ProjectEndpoint = $Outputs.Lab5ProjectEndpoint
         Lab5SupportAgentName = 'lab5-support-agent'; Lab5SupportAgentVersion = [string]$support.version
         Lab5CopilotAgentName = 'lab5-support-agent-copilot'; Lab5CopilotAgentVersion = [string]$copilot.version
+        Lab5CopilotChatDeploymentName = $config.COPILOT_MODEL_DEPLOYMENT_NAME
         Lab5KnowledgeBaseName = $config.KNOWLEDGE_BASE_NAME
         Lab5KnowledgeMcpEndpoint = $config.KNOWLEDGE_BASE_MCP_ENDPOINT
         Lab5KbIndexName = $config.SUPPORT_KB_INDEX_NAME; Lab5PolicyIndexName = $config.SUPPORT_POLICY_INDEX_NAME
@@ -370,6 +433,7 @@ try {
         Lab5FunctionAppName = $Outputs.Lab5FunctionAppName
     }
     foreach ($name in $evaluationValues.Keys) { $result[$name] = $evaluationValues[$name] }
+    foreach ($name in $toolboxValues.Keys) { $result[$name] = $toolboxValues[$name] }
     return $result
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force

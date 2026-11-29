@@ -1,7 +1,49 @@
 # Azure Deployment Plan
 
-Status: Deployed
+Status: Ready for Validation
 Generated: 2026-11-29
+
+## Pending change: separate Copilot chat deployment
+
+Scope: configuration/code changes only; no live deployment in this session.
+Add bootcamp-chat-test using OpenAI gpt-6.1-terra version 2026-10-26,
+GlobalStandard capacity 10 (10000 TPM), conditionally with lab5.
+Bind only lab5-support-agent-copilot to this deployment; preserve the
+standard lab5-support-agent on bootcamp-chat and bootcamp-judge for evaluation.
+Keep lab5 traffic/evaluation exercises focused on the standard agent.
+Preserve existing models, guardrails, tools and the user's notebook edits.
+Additional approved changes: grant Monitoring Reader to both connected Foundry
+projects' managed identities on their shared Application Insights resource.
+Create/publish support-toolbox with knowledge, support-calls and date-time,
+preserving write approvals, but do not attach it to either agent or invoke it.
+Validation and publication plan: focused local provisioning tests and Bicep
+build, then publish code through a reviewed PR without merging.
+Model/version/SKU and unit mapping were confirmed read-only from the
+Sweden Central Azure model catalog; live quota and deployment will be checked
+when the user requests the subsequent deployment test.
+Approval: user approved the configuration-only plan.
+
+Configuration-only validation completed:
+- Focused provisioning/model routing/CLI alias/evaluation tests: 25 passed.
+- Updated toolbox, model, trace-RBAC and hook tests: 26 passed.
+- Existing exact workload-RBAC grant contract: 1 passed after adding the reader.
+- Offline PowerShell traffic regression suite: passed; default requests only
+  target lab5-support-agent, with explicit opt-in required for Copilot.
+- All six changed PowerShell files parsed without errors.
+- Bicep compilation passed in the model, serialization and RBAC tests.
+- User notebook execution outputs and source edits remain untouched and are
+  excluded from this commit.
+- Live ARM validation, current quota/capacity and RBAC propagation are deferred
+  to the next requested deployment test. This update is not deployed.
+
+All validation checks pass (current change):
+- [ ] Core Validation (CLI, auth, build, validate, what-if).
+  - [x] Local Bicep compilation and PowerShell syntax.
+  - [ ] Live ARM validation, what-if and current quota/capacity preflight.
+- [x] Local regression tests, including toolbox non-use and scoped RBAC.
+- [ ] Azure Policy Validation in the actual target subscription.
+The azure-validate handoff is paused before live recipe validation; previous
+deployment proofs below are historical, not proof for this pending update.
 
 ## 1. Goal
 

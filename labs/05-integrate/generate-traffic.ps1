@@ -7,6 +7,7 @@ param(
     [ValidateRange(0, 300)][int]$IntervalSeconds = 5,
     [ValidatePattern('^\d+$')][string]$SupportVersion,
     [ValidatePattern('^\d+$')][string]$CopilotVersion,
+    [switch]$IncludeCopilot,
     [switch]$DryRun
 )
 
@@ -31,6 +32,9 @@ if (-not [uri]::TryCreate($ProjectEndpoint, [UriKind]::Absolute, [ref]$endpointU
     throw 'Set AZURE_AI_PROJECT_ENDPOINT in the lab .env file, or pass -ProjectEndpoint with an existing HTTPS Foundry project endpoint.'
 }
 $ProjectEndpoint = $ProjectEndpoint.TrimEnd('/')
+if ($CopilotVersion -and -not $IncludeCopilot) {
+    throw 'CopilotVersion requires -IncludeCopilot. Standard lab traffic uses only lab5-support-agent.'
+}
 
 $cases = @(Get-Content -LiteralPath $DatasetPath | Where-Object { $_.Trim() } | ForEach-Object {
     $case = $_ | ConvertFrom-Json
@@ -45,8 +49,8 @@ if (-not $DryRun) { Get-Command azd -ErrorAction Stop | Out-Null }
 
 $agents = @(
     @{ Name = 'lab5-support-agent'; Version = $SupportVersion }
-    @{ Name = 'lab5-support-agent-copilot'; Version = $CopilotVersion }
 )
+if ($IncludeCopilot) { $agents += @{ Name = 'lab5-support-agent-copilot'; Version = $CopilotVersion } }
 $followup = 'Now read CALL-1002 for that same customer. What is its stored resolution? Do not change any records.'
 $rateLimitHits = 0
 $completedTrafficRequests = 0
@@ -55,8 +59,8 @@ function Invoke-TrafficTurn {
     param([hashtable]$Agent, [string]$Question, [switch]$NewConversation, [switch]$RetryOnRateLimit)
 
     $agentEndpoint = "$ProjectEndpoint/agents/$($Agent.Name)/endpoint/protocols/openai/responses?api-version=v1"
-    $arguments = @('ai', 'agent', 'invoke', $Agent.Name, $Question,
-        '--agent-endpoint', $agentEndpoint, '--protocol', 'responses', '--timeout', '180', '--no-prompt')
+    $arguments = @('ai', 'agent', 'invoke', $Question,
+        '--agent-endpoint', $agentEndpoint, '--timeout', '180', '--no-prompt')
     if ($NewConversation) { $arguments += @('--new-session', '--new-conversation') }
     if ($Agent.Version) { $arguments += @('--version', $Agent.Version) }
     if ($DryRun) {
@@ -99,7 +103,7 @@ function Invoke-TrafficTurn {
     }
 }
 
-Write-Host "Agent requests: $(4 + $Rounds * $cases.Count * $agents.Count)"
+Write-Host "Agent requests: $(2 * $agents.Count + $Rounds * $cases.Count)"
 if ($DryRun) {
     Write-Host 'DRY RUN: no cloud requests or delays.'
 } else {
@@ -112,12 +116,11 @@ foreach ($agent in $agents) {
 }
 for ($round = 1; $round -le $Rounds; $round++) {
     foreach ($case in $cases) {
-        foreach ($agent in $agents) {
-            Write-Host "`nRound $round | $($case.id) | $($agent.Name)"
-            Invoke-TrafficTurn -Agent $agent -Question $case.query -NewConversation -RetryOnRateLimit
-            $completedTrafficRequests++
-            if (-not $DryRun -and $IntervalSeconds -gt 0) { Start-Sleep -Seconds $IntervalSeconds }
-        }
+        $agent = $agents[0]
+        Write-Host "`nRound $round | $($case.id) | $($agent.Name)"
+        Invoke-TrafficTurn -Agent $agent -Question $case.query -NewConversation -RetryOnRateLimit
+        $completedTrafficRequests++
+        if (-not $DryRun -and $IntervalSeconds -gt 0) { Start-Sleep -Seconds $IntervalSeconds }
     }
 }
 if (-not $DryRun) {

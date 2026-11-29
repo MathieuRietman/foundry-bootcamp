@@ -14,7 +14,9 @@ Lab5 is included by default in the same `foundry-core.bicep` deployment and hook
 It adds project `lab5` to Sir Prompts-a-Lot, `lab5-support-agent` and
 `lab5-support-agent-copilot`, three version-pinned service-desk skills, and
 `lab5-support-calls-<suffix>` on Python 3.13 Flex Consumption. It reuses the
-existing models, Storage, Search and monitoring; no extra account or model is
+existing Storage, Search and monitoring. It adds `bootcamp-chat-test`, OpenAI
+`gpt-6.1-terra` version `2026-10-26`, only for `lab5-support-agent-copilot`.
+The standard support agent stays on `bootcamp-chat`; no extra account is
 created. Register `Microsoft.Web`, provide authenticated Azure CLI and azd
 with the Foundry extensions, and check regional Flex quota before allocation.
 The Function uses managed identity for shared Storage and a system-key-protected
@@ -106,12 +108,30 @@ approval; call creation, updates and deletion retain mandatory approval.
 The clock connection remains available but is not attached to either agent.
 
 The lab5 knowledge base uses `bootcamp-judge` (`gpt-5.4-nano`) for retrieval
-planning, separating those requests from the agents' `bootcamp-chat` model.
+planning, separating those requests from the standard agent's `bootcamp-chat`
+and Copilot's `bootcamp-chat-test` deployments.
 Vector ingestion still uses `bootcamp-embedding` (`text-embedding-3-small`).
 Retrieval shares the judge deployment's quota with continuous evaluations;
 this change does not eliminate rate limits or increase model quota.
 New environments receive the direct tools. Reruns create matching new agent
 versions without deleting old versions, toolboxes or participant records.
+The hook also prepares the unused `support-toolbox`: knowledge, support-calls
+and date-time with their authenticated project connections and write approvals.
+It publishes/reuses the saved version and emits `Lab5ToolboxName`,
+`Lab5ToolboxVersion` and `Lab5ToolboxMcpEndpoint`, but neither agent attaches
+or invokes it.
+
+Both connected Foundry project identities (`bootcamp` and `lab5`) receive
+**Monitoring Reader** on the shared Application Insights resource, in addition
+to their existing **Monitoring Metrics Publisher** role. Publishing telemetry
+does not grant trace-reading access. Newly granted permissions can take a few
+minutes to propagate; no subscription-wide reader role or polling is added.
+
+All standard lab5 traffic, evaluation and optimization exercises target
+`lab5-support-agent`. Copilot consumes more tokens and is retained only for
+optional manual comparison; a separate 10000-TPM deployment isolates its quota,
+but does not guarantee that a Copilot turn fits that limit. The traffic script
+requires `-IncludeCopilot` to run its optional two-turn comparison.
 
 `customer-support-guardrail` blocks detected PII in lab5 agent output using the
 native protection controls and synchronous filtering. It is attached only to
@@ -157,8 +177,8 @@ Provisioning checks the actual policy and both published agent definitions.
   before allocation; for example, Sweden Central supports all three Search features,
   while West Europe and North Europe do not currently offer Serverless. The hook
   does not silently substitute Basic when Serverless is unavailable.
-- Validate access, model availability, deployment type and quota for **all four deployments**
-  models in the actual event subscriptions and preferred regions before
+- Validate access, model availability, deployment type and quota for **all five
+  model deployments** when lab5 is enabled, in the actual event subscriptions and preferred regions before
   participant allocation. For each region, organizer read-only preflight can
   use `az cognitiveservices model list --location <region> --subscription <id>`
   and `az cognitiveservices usage list --location <region> --subscription <id>`.
@@ -192,6 +212,7 @@ The RG-scoped `foundry-core.bicep` declares these choices, using the stable
 | Secondary Foundry account | **Count Tokenstein**: `AIServices`, S0, `foundry-count-tokenstein-<RG-derived uniqueString>` |
 | Projects | `bootcamp`, one non-hub project per account, with matching display names; original lab project/endpoints retained |
 | Chat | Deployment `bootcamp-chat`; OpenAI `gpt-5.4-mini`, version `2026-03-17`; GlobalStandard; capacity **10** |
+| Optional lab5 Copilot chat | Deployment `bootcamp-chat-test`; OpenAI `gpt-6.1-terra`, version `2026-10-26`; GlobalStandard; capacity **10** (10000 TPM) |
 | Evaluation judge (primary) | Deployment `bootcamp-judge`; OpenAI `gpt-5.4-nano`, version `2026-03-17`; GlobalStandard; capacity **10** |
 | Embedding | Deployment `bootcamp-embedding`; OpenAI `text-embedding-3-small`, version `1`; GlobalStandard; capacity **10**; default **1536** dimensions |
 | Secondary chat | Deployment `bootcamp-chat-nano`; OpenAI `gpt-5.4-nano`, version `2026-03-17`; GlobalStandard; capacity **10** |
@@ -202,7 +223,8 @@ mapping, minimum/step size and subscription quota in the chosen regions.
 The original chat and embedding models were deployed in a Sweden Central MicroHack validation environment.
 This does not establish availability or quota in other subscriptions, regions
 or subsequent events. The new secondary model requires event-subscription preflight;
-reserve capacity for two accounts and four deployments per participant.
+reserve capacity for two accounts and five deployments per participant when
+lab5 is enabled (four when `BOOTCAMP_SKIP_LAB5=true`).
 Nano needs **20 capacity units per participant** across the primary judge and
 secondary chat deployments. The primary agent and judge are different models
 in the same account, so the evaluation wizard can select both; the existing
@@ -227,7 +249,7 @@ As checked on 2026-11-25, the Microsoft retirement schedule lists the chat model
 as GA through 2027-09-21 and the embedding model as GA through 2028-02-09.
 The secondary `gpt-5.4-nano` model is also GA with a listed retirement date of
 2027-09-21 in the [current retirement schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule).
-All four deployments use `NoAutoUpgrade` to avoid unexpected version changes;
+All deployments use `NoAutoUpgrade` to avoid unexpected version changes;
 organizers must review lifecycle dates and update/revalidate before later
 events. Deployments are serialized to avoid concurrent account model updates.
 The project is deployed before the models to avoid concurrent account

@@ -1,7 +1,7 @@
 {
   "kind": "prompt",
   "name": "lab5-support-agent-copilot",
-  "model": "${CALCULATOR_MODEL_DEPLOYMENT_NAME}",
+  "model": "${COPILOT_MODEL_DEPLOYMENT_NAME}",
   "rai_config": { "rai_policy_name": "${CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID}" },
   "harness": { "type": "microsoft_copilot_preview" },
   "metadata": { "bootcamp": "foundry-bootcamp-lab5" },

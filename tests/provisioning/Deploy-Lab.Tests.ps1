@@ -235,6 +235,9 @@ $global:Lab5ProvisionCount++
 @{
     Lab5SupportAgentName = 'lab5-support-agent'; Lab5SupportAgentVersion = '1'
     Lab5CopilotAgentName = 'lab5-support-agent-copilot'; Lab5CopilotAgentVersion = '1'
+    Lab5CopilotChatDeploymentName = $Outputs.Lab5CopilotChatDeploymentName
+    Lab5ToolboxName = 'support-toolbox'; Lab5ToolboxVersion = '1'
+    Lab5ToolboxMcpEndpoint = 'https://toolbox.example/mcp'
     Lab5KbIndexName = 'kb'; Lab5PolicyIndexName = 'policies'
     Lab5FunctionAppName = 'function'; Lab5KnowledgeMcpEndpoint = 'https://knowledge.example/mcp'
     Lab5CallsMcpEndpoint = 'https://calls.example/mcp'
@@ -261,6 +264,7 @@ $global:Lab5ProvisionCount++
                     Lab5FunctionAppName = 'function'; Lab5FunctionAppResourceId = '/function'
                     Lab5CallsMcpEndpoint = 'https://calls.example/mcp'
                     Lab5KnowledgeMcpEndpoint = 'https://knowledge.example/mcp'
+                    Lab5CopilotChatDeploymentName = 'bootcamp-chat-test'
                 }
             }
         }
@@ -271,6 +275,10 @@ $global:Lab5ProvisionCount++
                 Should -Be 'lab5-support-agent'
             ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5CopilotEvaluationStatus' }).HackboxCredential.value |
                 Should -Be 'NotSupportedManagedHarness'
+            ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5CopilotChatDeploymentName' }).HackboxCredential.value |
+                Should -Be 'bootcamp-chat-test'
+            ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5ToolboxName' }).HackboxCredential.value |
+                Should -Be 'support-toolbox'
         } finally {
             Remove-Variable Lab5ProvisionCount -Scope Global
         }
@@ -280,7 +288,7 @@ $global:Lab5ProvisionCount++
         $arm = (Get-CompiledCore -IncludeLab5).Arm
         @($arm.resources | Where-Object type -eq 'Microsoft.Storage/storageAccounts').Count | Should -Be 1
         @($arm.resources | Where-Object type -eq 'Microsoft.Search/searchServices').Count | Should -Be 1
-        @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments').Count | Should -Be 4
+        @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments').Count | Should -Be 5
         $project = $arm.resources | Where-Object {
             $_.type -eq 'Microsoft.CognitiveServices/accounts/projects' -and $_.name -match "'lab5'"
         }
@@ -298,7 +306,7 @@ $global:Lab5ProvisionCount++
         $policy.Count | Should -Be 1
         $policy[0].condition | Should -Be "[parameters('enableLab5')]"
         $policy[0].properties.mode | Should -Be 'Blocking'
-        $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), 'bootcamp-judge')]"
+        $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), 'bootcamp-chat-test')]"
         $policy[0].dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects/connections', variables('accountName'), 'lab5', 'lab5-bootcamp-date-time')]"
         foreach ($model in @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments')) {
             $model.properties['raiPolicyName'] | Should -Not -Be 'customer-support-guardrail'
@@ -1298,6 +1306,26 @@ $global:Lab5ProvisionCount++
         $publisher[0].Principal | Should -Match 'accounts/projects'
         $publisher[0].PrincipalType | Should -Be 'ServicePrincipal'
         $publisher[0].Scope | Should -Match 'Microsoft.Insights/components'
+        $reader = @(Get-RoleGrants $arm | Where-Object Role -Match '43d0d8ad-25c7-4714-9337-8ba259a9fe05')
+        $reader.Count | Should -Be 1
+        $reader[0].Principal | Should -Be $publisher[0].Principal
+        $reader[0].PrincipalType | Should -Be 'ServicePrincipal'
+        $reader[0].Scope | Should -Be $publisher[0].Scope
+    }
+
+    It 'grants lab5 project trace reading only on its connected Application Insights resource' {
+        $arm = (Get-CompiledCore -IncludeLab5).Arm
+        $reader = @($arm.resources | Where-Object {
+            $_.type -eq 'Microsoft.Authorization/roleAssignments' -and
+            $_.properties.roleDefinitionId -eq "[variables('monitoringReaderRoleId')]"
+        })
+        $reader.Count | Should -Be 2
+        $lab5 = @($reader | Where-Object condition -eq "[parameters('enableLab5')]")
+        $lab5.Count | Should -Be 1
+        $lab5[0].properties.principalId | Should -Match "accounts/projects'.*'lab5'.*identity.principalId"
+        $lab5[0].properties.principalType | Should -Be 'ServicePrincipal'
+        $lab5[0].scope | Should -Match 'Microsoft.Insights/components'
+        $lab5[0].name | Should -Match "guid.*lab5.*monitoringReaderRoleId"
     }
 
     It 'grants participants the agreed Search and Storage data-plane roles' {
@@ -1346,6 +1374,7 @@ $global:Lab5ProvisionCount++
             # Search reads the baseline container; the full-text baseline needs no Foundry access.
             @{ Role = '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'; Principal = 'Microsoft.Search/searchServices'; Scope = 'Microsoft.Storage/storageAccounts' }
             @{ Role = '3913510d-42f4-4e42-8a64-420c390055eb'; Principal = 'accounts/projects'; Scope = 'Microsoft.Insights/components' }
+            @{ Role = '43d0d8ad-25c7-4714-9337-8ba259a9fe05'; Principal = 'accounts/projects'; Scope = 'Microsoft.Insights/components' }
             # File Search creates backing blobs through the project identity.
             @{ Role = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'; Principal = 'accounts/projects'; Scope = 'Microsoft.Storage/storageAccounts' }
         )
@@ -1376,7 +1405,7 @@ $global:Lab5ProvisionCount++
         $LASTEXITCODE | Should -Be 0
         $arm = Get-Content $compiled -Raw | ConvertFrom-Json -AsHashtable
         $models = @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments')
-        $models.Count | Should -Be 4
+        $models.Count | Should -Be 5
         $chat = $models | Where-Object { $_.properties.model.name -eq 'gpt-5.4-mini' }
         $chat.properties.model.version | Should -Be '2026-03-17'
         $chat.sku.name | Should -Be 'GlobalStandard'
@@ -1396,6 +1425,13 @@ $global:Lab5ProvisionCount++
         $judge.properties.model.version | Should -Be '2026-03-17'
         $judge.sku.capacity | Should -Be 10
         $arm.outputs.JudgeDeploymentName.value | Should -Be 'bootcamp-judge'
+        $copilot = $models | Where-Object { $_.properties.model.name -eq 'gpt-6.1-terra' }
+        $copilot.condition | Should -Be "[parameters('enableLab5')]"
+        $copilot.name | Should -Match "'bootcamp-chat-test'"
+        $copilot.properties.model.version | Should -Be '2026-10-26'
+        $copilot.sku.name | Should -Be 'GlobalStandard'
+        $copilot.sku.capacity | Should -Be 10
+        $arm.outputs.Lab5CopilotChatDeploymentName.value | Should -Be "[if(parameters('enableLab5'), 'bootcamp-chat-test', '')]"
         foreach ($model in $models) {
             $model.properties.model.format | Should -Be 'OpenAI'
             $model.properties.versionUpgradeOption | Should -Be 'NoAutoUpgrade'
@@ -1427,7 +1463,7 @@ $global:Lab5ProvisionCount++
     }
 
     It 'serializes Foundry project and model updates on the shared account' {
-        $arm = (Get-CompiledCore).Arm
+        $arm = (Get-CompiledCore -IncludeLab5).Arm
         $models = @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/deployments')
         $chat = $models | Where-Object { $_.properties.model.name -eq 'gpt-5.4-mini' }
         $embedding = $models | Where-Object { $_.properties.model.name -eq 'text-embedding-3-small' }
@@ -1437,6 +1473,8 @@ $global:Lab5ProvisionCount++
         $nano.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('secondaryAccountName'), variables('projectName'))]"
         $judge = $models | Where-Object { $_.name -match "'bootcamp-judge'" }
         $judge.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), 'bootcamp-embedding')]"
+        $copilot = $models | Where-Object { $_.properties.model.name -eq 'gpt-6.1-terra' }
+        $copilot.dependsOn | Should -Contain "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('accountName'), 'bootcamp-judge')]"
     }
 
     It 'hosts one scale-to-zero HTTPS MCP service and exposes it only in the primary Foundry Tools' {
