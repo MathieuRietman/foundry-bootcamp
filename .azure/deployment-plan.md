@@ -1,6 +1,6 @@
 # Azure Deployment Plan
 
-Status: Deployed (integrated lab5; optional live verification)
+Status: Deployed
 Generated: 2026-11-29
 
 ## 1. Goal
@@ -161,6 +161,28 @@ and restores it on success or failure; it never writes global azd configuration.
 All eight lab5 tests pass, including successful activation and failure cleanup.
 The validated infrastructure is unchanged; resume only the hook's data-plane
 phase using its successful ARM outputs.
+
+### Date-Time, Toolbox and PII Guardrail Validation (2026-11-29)
+
+Core validate-deployment.ps1 for foundry-labxxx with the session
+toolbox.parameters.json and explicit subscription: OVERALL PASS.
+The corrected native PII filter names use catalog properties.name (for example
+Name Protection), not catalog resource IDs (NameProtection). A non-deploying
+ARM validation confirmed the contract, then full provider validation passed.
+
+Resource-level FullResourcePayloads what-if with --no-pretty-print:
+2 Create (only lab5/bootcamp-date-time and customer-support-guardrail),
+44 Modify, 11 NoChange, 1 Ignore, 0 resource Delete. Existing model deployments,
+Storage, Search and Function settings are unchanged; Function package tags are
+copied from the live resource. Nine applicable policy assignments were checked.
+
+Twenty local lab5 tests passed for the toolbox update, followed by 14 focused
+guardrail/toolbox/core regression cases and three corrected-name fail-closed
+checks. Static RBAC review confirms the existing 23 scoped relationships remain
+sufficient; neither new resource introduces an identity or role assignment.
+Existing runtime versions remain Python 3.12.12 and Python 3.13; no Node app.
+Published agent/guardrail configuration and synthetic PII runtime tests remain
+post-deployment steps, not claimed as complete here.
 
 ## 8. Parameter Semantics
 
@@ -389,3 +411,116 @@ Implementation published as commit b4d3790 on feat/integrated-lab5-provisioning:
 https://github.com/MathieuRietman/foundry-bootcamp/pull/2
 The PR is open and unmerged pending an approving review. Deployment context is
 published separately to main; the shared notebook branch is not switched.
+
+## 12. Lab5 Date-Time and Support Toolbox Addition
+
+Requested: include bootcamp-date-time in lab5 and collect the three MCP services
+in one support-toolbox. Reuse the existing clock app; create no additional app,
+model, Storage or Search resource. Keep the confirmed tenant, subscription,
+foundry-labxxx resource group and Sweden Central location.
+
+Plan:
+
+- Add a conditional lab5-bootcamp-date-time connection under lab5 in the existing
+  foundry-core.bicep, targeting the existing clock MCP endpoint.
+- Provision an owned immutable support-toolbox version containing knowledge-base,
+  support-calls and bootcamp-date-time MCP tools and their existing connections.
+- Create a version-specific authenticated toolbox connection with
+  UserEntraToken and audience https://ai.azure.com.
+- Connect both support agents to the same pinned toolbox endpoint. Keep Code
+  Interpreter separate, all three skills pinned, read tools approval-free and
+  create/update/delete explicitly approval-protected using toolbox-prefixed names.
+- Preserve existing agent/toolbox versions and participant data. Reuse unchanged
+  versions on subsequent deployments; do not overwrite unrelated connections.
+- Keep expensive live retrieval, MCP and ingestion checks default-off. Validate
+  focused local tests, Bicep/provider operations and deployment configuration.
+- Publish code to the existing unmerged PR and context separately to main,
+  without switching or cleaning the shared notebook branch.
+
+Approval: user explicitly approved this three-MCP interpretation and attachment
+to both agents. Additional app/model capacity: none.
+
+Preparation proof: 20 focused lab5 tests pass; Bicep builds successfully with
+existing schema/safe-access warnings. The preflight confirmed installed tooling
+and authentication, but its ambient azd default resolves a different project.
+Execution therefore uses only the explicit original ARM outputs, tenant,
+subscription, project endpoint and per-project azd environment; it does not
+change global Azure/azd defaults.
+
+### Toolbox Validation Checklist
+
+- [x] All validation checks pass
+  - [x] Core validation: authenticated CLI, Bicep build, ARM validation and what-if.
+  - [x] Azure Policy validation against the confirmed resource group.
+  - [x] Resource/data-operation RBAC verification.
+  - [x] Runtime check: existing Python clock and Python 3.13 Function; no Node app.
+
+## 13. Lab5 Customer Support PII Guardrail
+
+User requested customer-support-guardrail, deployed and tested, applicable only
+to the two lab5 agents. Add an account RAI policy in the same Bicep template
+without assigning it to the shared model deployments or bootcamp agents.
+Attach its full ARM ID through rai_config on both lab5 agent definitions.
+
+Use synchronous Blocking mode, Microsoft.DefaultV2 as the base, and enabled
+blocking Completion controls for the native PII protection identifiers. This
+prevents detected PII from reaching final output while allowing customer
+identifiers in legitimate support input. Do not alter toolbox write approvals.
+
+Read-only research confirmed the actual regional filter catalog, including
+NameProtection, EmailProtection, PhoneNumberProtection, AddressProtection,
+financial/government ID and credential-protection controls. Microsoft documents
+rai_config on PromptAgentDefinition and requires checking policy existence
+because invalid references can fail open.
+
+Validation will include policy existence/configuration, attachment only to lab5,
+unchanged shared deployment policies, and bounded synthetic-PII enforcement
+tests. Do not use real customer data, log secrets, increase model capacity or
+restart the unrelated expensive knowledge/call-seed smoke checks.
+
+### Deployed Toolbox and Guardrail Result
+
+Completed on 2026-11-29 in the confirmed tenant/subscription and foundry-labxxx.
+The Incremental bootcamp-core deployment succeeded. Two provider-specific
+deployment errors were recovered without deletions: connection names are shared
+across projects, so the lab5 clock connection uses lab5-bootcamp-date-time;
+the RAI policy update is serialized after the model chain and clock connection
+to avoid account-level RequestConflict. Corrected provider validation and the
+architecture regression pass.
+
+support-toolbox version 1 contains all three MCP sources. Both agents use its
+exact versioned endpoint and the private UserEntraToken connection support-toolbox-v1.
+Native runtime discovery exposed all nine toolbox-prefixed tools. A direct
+authenticated toolbox clock call succeeded. Code Interpreter and the three
+Copilot skill version-1 references remain unchanged; writes require approval.
+
+lab5-support-agent version 2 and lab5-support-agent-copilot version 3 are active
+and contain the exact customer-support-guardrail ARM ID. The CLI ignored a
+JSON-only rai_config on Copilot version 2; the supported azure.yaml
+policies[].raiPolicyName mapping published the corrected version 3. Older
+immutable versions were preserved. Native read-back verifies the current versions.
+All 46 requested output PII controls are enabled and blocking synchronously.
+
+Bounded synthetic enforcement tests passed on both current agents: READY
+completed normally, while an artificial example.com email was blocked. The
+ordinary agent returned incomplete_details.reason=content_filter without
+disclosing the email; Copilot returned HTTP 400 content_filter with an explicit
+personally_identifiable_information / Email detection at the output stage.
+Copilot requires stored conversations and does not support tool_choice or
+max_output_tokens overrides; only synthetic test content was submitted.
+No real customer data was used and no model capacity was increased.
+
+The default-fast integrated provisioning helper subsequently completed and
+reused toolbox v1, ordinary agent v2 and Copilot v3 without new versions or
+Function publication. Expensive knowledge retrieval, ingestion waits, all-call
+read-back and skill-content downloads remained disabled. Fourteen final focused
+tests passed; earlier toolbox/fail-closed cases and the serialization regression
+also passed. Live verification again confirmed 23 required scoped role tuples,
+100000 preserved baseline tickets, no calls Search index, and four unchanged
+model deployments.
+
+Toolbox MCP:
+https://foundry-sir-prompts-a-lot-inwttxonoxogo.services.ai.azure.com/api/projects/lab5/toolboxes/support-toolbox/versions/1/mcp?api-version=v1
+Implementation published as da8efaf in
+https://github.com/MathieuRietman/foundry-bootcamp/pull/2.
+The PR remains open and is not merged without an approving review.
