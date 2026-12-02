@@ -39,7 +39,7 @@ Storage account so Foundry can persist skill assets, matching the existing
 bootcamp project's backing-blob access.
 
 `dataset/lab5-assets-v1.zip` contains the supplied KB/policies, license and
-40 synthetic calls, excluding `support-call-tests.jsonl`. The hook uploads
+40 synthetic calls and `support-golden-v2.jsonl`, excluding `support-call-tests.jsonl`. The hook uploads
 private blobs, prepares native knowledge sources and vector indexes, and seeds
 the shared `SupportCalls` Table through the Function. Support-call history and
 CRUD use only the `lab5-support-calls` MCP service and Table Storage, never a
@@ -242,6 +242,21 @@ assignment creation does not prove immediate enforcement, and existing deployed
 models are not disabled or replaced. After changing assignment parameters, allow
 at least **15 minutes** for propagation before retrying a policy-blocked
 deployment. Do not weaken the eligibility policy to work around the delay.
+
+Lab5 deployment also uploads the restored `data/support-golden-v2.jsonl` unchanged
+to the private `lab5-evaluations` container and registers **`lab5-support-golden-v2`,
+version `1`** in the Lab5 project's evaluation datasets, using the keyless
+`lab5-evals-storage` connection. It is not ingested into either knowledge source.
+Unchanged reruns reuse the dataset; different content requires a new version.
+The hook returns `Lab5EvaluationDatasetName` and `Lab5EvaluationDatasetVersion`.
+No batch evaluation or agent invocation is started by this upload.
+
+The self-contained deployment archive includes the dataset (no sibling participant
+lab is needed at deployment time). Rebuild it after changing the source assets:
+
+```powershell
+Compress-Archive -Path .\labs\05-integrate\data\knowledge-documents, .\labs\05-integrate\data\call-records, .\labs\05-integrate\data\support-golden-v2.jsonl -DestinationPath .\labautomation\dataset\lab5-assets-v1.zip -Force
+```
 
 After both agents are deployed, the hook enables **continuous evaluation** for
 `lab5-support-agent`. Its rule `lab5-support-agent-continuous` runs on `responseCompleted`, with

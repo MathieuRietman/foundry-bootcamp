@@ -765,6 +765,7 @@ resource lab5Containers 'Microsoft.Storage/storageAccounts/blobServices/containe
   'lab5-knowledge-policies'
   'lab5-call-records'
   'lab5-function-deployments'
+  'lab5-evaluations'
 ]: if (enableLab5) {
   parent: blobService
   name: name
@@ -944,6 +945,21 @@ resource lab5ProjectTraceReader 'Microsoft.Authorization/roleAssignments@2022-04
     roleDefinitionId: monitoringReaderRoleId
     principalId: lab5Project.identity.principalId
     principalType: 'ServicePrincipal'
+  }
+}
+
+resource lab5EvalsStorageConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-09-01' = if (enableLab5) {
+  parent: lab5Project
+  name: 'lab5-evals-storage'
+  properties: {
+    category: 'AzureStorageAccount'
+    target: 'https://${storage.name}.blob.${environment().suffixes.storage}'
+    authType: 'AAD'
+    isSharedToAll: true
+    metadata: {
+      ApiType: 'Azure'
+      ResourceId: storage.id
+    }
   }
 }
 

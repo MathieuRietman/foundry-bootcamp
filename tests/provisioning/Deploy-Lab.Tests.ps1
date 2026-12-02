@@ -359,6 +359,7 @@ $global:Lab5ProvisionCount++
     Lab5SupportEvaluationId = 'eval_support'; Lab5SupportEvaluationRuleId = 'support-continuous'
     Lab5CopilotEvaluationStatus = 'NotSupportedManagedHarness'
     Lab5EvaluationJudgeDeploymentName = 'bootcamp-judge'
+    Lab5EvaluationDatasetName = 'lab5-support-golden-v2'; Lab5EvaluationDatasetVersion = '1'
 }
 '@
         Mock Invoke-MhhDeploymentWithRegionFallback {
@@ -397,6 +398,8 @@ $global:Lab5ProvisionCount++
                 Should -Be 'bootcamp-chat-test'
             ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5ToolboxName' }).HackboxCredential.value |
                 Should -Be 'support-toolbox'
+            ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5EvaluationDatasetName' }).HackboxCredential.value |
+                Should -Be 'lab5-support-golden-v2'
         } finally {
             Remove-Variable Lab5ProvisionCount -Scope Global
         }
@@ -504,6 +507,14 @@ $global:Lab4ProvisionInputs += $Outputs
         $clock.Count | Should -Be 1
         $clock[0].condition | Should -Be "[parameters('enableLab5')]"
         $clock[0].properties.authType | Should -Be 'None'
+        $evalStorage = @($arm.resources | Where-Object {
+            $_.type -eq 'Microsoft.CognitiveServices/accounts/projects/connections' -and
+            $_.name -match "'lab5-evals-storage'"
+        })
+        $evalStorage.Count | Should -Be 1
+        $evalStorage[0].condition | Should -Be "[parameters('enableLab5')]"
+        $evalStorage[0].properties.category | Should -Be 'AzureStorageAccount'
+        $evalStorage[0].properties.authType | Should -Be 'AAD'
         @($arm.resources | Where-Object type -eq 'Microsoft.App/containerApps').Count | Should -Be 1
         $policy = @($arm.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts/raiPolicies')
         $policy.Count | Should -Be 1

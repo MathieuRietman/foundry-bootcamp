@@ -296,7 +296,8 @@ if ($enableLab5) {
         'Lab5ToolboxMcpEndpoint', 'Lab5KbIndexName', 'Lab5PolicyIndexName',
         'Lab5FunctionAppName', 'Lab5KnowledgeMcpEndpoint', 'Lab5CallsMcpEndpoint',
         'Lab5SupportEvaluationId', 'Lab5SupportEvaluationRuleId',
-        'Lab5CopilotEvaluationStatus', 'Lab5EvaluationJudgeDeploymentName')) {
+        'Lab5CopilotEvaluationStatus', 'Lab5EvaluationJudgeDeploymentName',
+        'Lab5EvaluationDatasetName', 'Lab5EvaluationDatasetVersion')) {
         if (-not $lab5Values.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($lab5Values[$key])) {
             throw "Lab5 provisioning is missing '$key'. No credentials were published."
         }
