@@ -185,7 +185,9 @@ if ($global:WarmCostDeploymentArguments.ProjectResourceId -ne '/existing/project
 Describe 'Bootcamp project cost controls' {
     BeforeEach {
         $script:Primary = '/subscriptions/sub/resourceGroups/lab/providers/Microsoft.CognitiveServices/accounts/primary'
-        $script:Secondary = '/subscriptions/sub/resourceGroups/lab/providers/Microsoft.CognitiveServices/accounts/secondary'
+        $script:ProjectResourceId = "$script:Primary/projects/$([guid]::NewGuid().ToString('N'))"
+        $script:ProjectResourceIds = @($script:ProjectResourceId,
+            "$script:Primary/projects/$([guid]::NewGuid().ToString('N'))")
         $global:CostControlTestState = @{}
         Mock Sync-LabCostTelemetry -ModuleName Lab5Deployment {}
         Mock Get-AzContext -ModuleName Lab5Deployment { @{ Subscription = @{ Id = 'sub' } } }
@@ -200,10 +202,9 @@ Describe 'Bootcamp project cost controls' {
 
     AfterEach { Remove-Variable CostControlTestState -Scope Global }
 
-    It 'creates one account-level block per account with a separate USD15 monthly budget for each project' {
-        Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/bootcamp",
-            "$script:Primary/projects/lab5", "$script:Secondary/projects/bootcamp")
-        $global:CostControlTestState.Count | Should -Be 2
+    It 'creates one account-level block for arbitrary projects sharing an account' {
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceIds
+        $global:CostControlTestState.Count | Should -Be 1
         foreach ($uri in $global:CostControlTestState.Keys) {
             $uri | Should -Match '/accounts/[^/]+/costControls/bootcamp-project-monthly-15usd\?api-version=2026-11-15-preview$'
             $properties = $global:CostControlTestState[$uri].properties
@@ -221,32 +222,34 @@ Describe 'Bootcamp project cost controls' {
             $block.threshold | Should -Be 100
             $block.thresholdType | Should -Be 'Percentage'
         }
-        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'PUT' -and $Headers['If-None-Match'] -eq '*'
         }
     }
 
     It 'preserves existing dates and makes no writes on an unchanged rerun' {
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5"
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId
         $saved = @($global:CostControlTestState.Values)[0]
         $oldStart = [datetime]::UtcNow.Date.AddDays(-10).ToString('yyyy-MM-ddTHH:mm:ssZ')
         $saved.properties.timePeriod.startDate = $oldStart
         $saved.properties.timePeriod.endDate = '2028-01-01T00:00:00.0000000+00:00'
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5"
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId
         $saved.properties.timePeriod.startDate | Should -Be $oldStart
         $saved.properties.timePeriod.endDate | Should -Be '2028-01-01T00:00:00Z'
         Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter { $Method -eq 'PUT' }
     }
 
     It 'restores an unfiltered block without resetting the original start date' {
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5"
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId
         $saved = @($global:CostControlTestState.Values)[0]
         $oldStart = [datetime]::UtcNow.Date.AddDays(-10).ToString('yyyy-MM-ddTHH:mm:ssZ')
         $saved.properties.timePeriod.startDate = $oldStart
         $saved.properties.amount = 50
-        $saved.properties.filter = @{ additionalInfo = @{ name = 'project'; operator = 'In'; values = @('lab5') } }
+        $saved.properties.filter = @{ additionalInfo = @{
+            name = 'project'; operator = 'In'; values = @(($script:ProjectResourceId -split '/')[-1])
+        } }
         $saved.properties.providerProperties.actions = @{}
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5"
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId
         $restored = @($global:CostControlTestState.Values)[0].properties
         $restored.timePeriod.startDate | Should -Be $oldStart
         $restored.amount | Should -Be 15
@@ -258,65 +261,65 @@ Describe 'Bootcamp project cost controls' {
     }
 
     It 'extends the end date only when explicitly requested' {
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5"
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5" -EndDate '2028-01-01T00:00:00Z'
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId -EndDate '2028-01-01T00:00:00Z'
         @($global:CostControlTestState.Values)[0].properties.timePeriod.endDate | Should -Be '2028-01-01T00:00:00Z'
         Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter { $Method -eq 'PUT' }
     }
 
     It 'rejects a mixed-subscription target before changing either account' {
-        { Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
-            '/subscriptions/other/resourceGroups/lab/providers/Microsoft.CognitiveServices/accounts/foreign/projects/lab5') } |
+        { Sync-LabCostControls -ProjectResourceId @($script:ProjectResourceId,
+            '/subscriptions/other/resourceGroups/lab/providers/Microsoft.CognitiveServices/accounts/foreign/projects/foreign-project') } |
             Should -Throw '*target subscription*'
         Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 0
     }
 
     It 'rejects an expired end date before contacting ARM' {
-        { Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5" -EndDate ([datetimeoffset]::UtcNow.AddDays(-1)) } |
+        { Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId -EndDate ([datetimeoffset]::UtcNow.AddDays(-1)) } |
             Should -Throw '*end date must be in the future*'
         Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 0
     }
 
     It 'does not silently reset the counter of a different reset period' {
-        Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5"
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId
         @($global:CostControlTestState.Values)[0].properties.timeGrain = 'Daily'
-        { Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5" } |
+        { Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId } |
             Should -Throw '*different budget type or reset period*'
         Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter { $Method -eq 'PUT' }
     }
 
     It 'fails when ARM rejects the control' {
         Mock Invoke-LabRequest -ModuleName Lab5Deployment { throw 'ARM rejected the block' } -ParameterFilter { $Method -eq 'PUT' }
-        { Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5" } | Should -Throw '*ARM rejected the block*'
+        { Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId } | Should -Throw '*ARM rejected the block*'
     }
 
     It 'fails when readback does not contain the saved block' {
         Mock Invoke-LabRequest -ModuleName Lab5Deployment {}
-        { Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5" } | Should -Throw '*readback differs*'
+        { Sync-LabCostControls -ProjectResourceId $script:ProjectResourceId } | Should -Throw '*readback differs*'
     }
 
     It 'submits best-effort budgets without readback and opts telemetry into the same fast mode' {
         Mock Write-Host -ModuleName Lab5Deployment {}
-        Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
-            "$script:Secondary/projects/bootcamp") -BestEffort
-        $global:CostControlTestState.Count | Should -Be 2
-        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
+        Sync-LabCostControls -ProjectResourceId $script:ProjectResourceIds -BestEffort
+        $global:CostControlTestState.Count | Should -Be 1
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'GET' -and $AllowMissing -and $NoRetry
         }
-        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'PUT' -and $NoRetry
         }
-        Should -Invoke Sync-LabCostTelemetry -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter { $BestEffort }
+        Should -Invoke Sync-LabCostTelemetry -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter { $BestEffort }
         Should -Invoke Write-Host -ModuleName Lab5Deployment -Times 0
     }
 
     It 'warns on a rejected best-effort budget but still attempts telemetry and the other account' {
+        $otherProjectId = $script:ProjectResourceId -replace '/accounts/primary/', '/accounts/additional/'
         Mock Invoke-LabRequest -ModuleName Lab5Deployment { throw 'Budget rejected' } -ParameterFilter {
             $Method -eq 'PUT' -and $Uri -like '*/accounts/primary/*'
         }
         Mock Write-Warning -ModuleName Lab5Deployment {}
-        { Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
-            "$script:Secondary/projects/bootcamp") -BestEffort } | Should -Not -Throw
+        { Sync-LabCostControls -ProjectResourceId @($script:ProjectResourceId, $otherProjectId) -BestEffort } |
+            Should -Not -Throw
         $global:CostControlTestState.Count | Should -Be 1
         Should -Invoke Sync-LabCostTelemetry -ModuleName Lab5Deployment -Times 2 -Exactly
         Should -Invoke Write-Warning -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
@@ -325,10 +328,11 @@ Describe 'Bootcamp project cost controls' {
     }
 
     It 'does not let best-effort telemetry failures block budgets or the other account' {
+        $otherProjectId = $script:ProjectResourceId -replace '/accounts/primary/', '/accounts/additional/'
         Mock Sync-LabCostTelemetry -ModuleName Lab5Deployment { throw 'Telemetry rejected' }
         Mock Write-Warning -ModuleName Lab5Deployment {}
-        { Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
-            "$script:Secondary/projects/bootcamp") -BestEffort } | Should -Not -Throw
+        { Sync-LabCostControls -ProjectResourceId @($script:ProjectResourceId, $otherProjectId) -BestEffort } |
+            Should -Not -Throw
         $global:CostControlTestState.Count | Should -Be 2
         Should -Invoke Write-Warning -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
             $Message -like '*Telemetry rejected*'

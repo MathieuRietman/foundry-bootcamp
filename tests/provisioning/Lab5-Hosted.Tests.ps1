@@ -10,6 +10,7 @@ Describe 'Lab5 hosted Copilot deployment' {
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
             SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
             KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://knowledge.example/mcp'
+            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat'
         }
         Mock Get-HostedVersions -ModuleName HostedDeployment {}
         Mock Invoke-LabRequest -ModuleName HostedDeployment {
@@ -44,7 +45,10 @@ Describe 'Lab5 hosted Copilot deployment' {
         Mock Get-HostedVersions -ModuleName HostedDeployment {
             @{
                 version = '2'; status = 'active'; description = 'Lab 5 service-desk demo (GitHub Copilot SDK).'
-                definition = @{ kind = 'hosted'; environment_variables = @{ TOOLBOX_ENDPOINT = 'https://foundry.example/pinned-v1/mcp' } }
+                definition = @{ kind = 'hosted'; environment_variables = @{
+                    TOOLBOX_ENDPOINT = 'https://foundry.example/pinned-v1/mcp'
+                    AZURE_AI_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat'
+                } }
             }
         }
         Mock Sync-HostedToolbox -ModuleName HostedDeployment { 'https://foundry.example/mcp' }
@@ -56,12 +60,19 @@ Describe 'Lab5 hosted Copilot deployment' {
         Should -Invoke Invoke-LabCli -ModuleName HostedDeployment -Times 0
     }
 
-    It 'packages shared assets, resolves the policy and endpoint, and cleans up without invoking the agent' {
+    It 'deploys shared assets without invocation when forced=<Force> or the model changes' -ForEach @(
+        @{ Force = $true; ExistingModel = 'bootcamp-chat' }
+        @{ Force = $false; ExistingModel = 'obsolete-copilot-deployment' }
+    ) {
         Mock Sync-HostedToolbox -ModuleName HostedDeployment { 'https://foundry.example/pinned-v2/mcp' }
+        $script:HostedLookups = 0
         Mock Get-HostedVersions -ModuleName HostedDeployment {
+            $script:HostedLookups++
+            $model = if ($script:HostedLookups -eq 1) { $ExistingModel } else { 'bootcamp-chat' }
+            $version = if ($script:HostedLookups -eq 1) { '2' } else { '3' }
             @{
-                version = '3'; status = 'active'; description = 'Lab 5 service-desk demo (GitHub Copilot SDK).'
-                definition = @{ kind = 'hosted' }
+                version = $version; status = 'active'; description = 'Lab 5 service-desk demo (GitHub Copilot SDK).'
+                definition = @{ kind = 'hosted'; environment_variables = @{ AZURE_AI_MODEL_DEPLOYMENT_NAME = $model } }
             }
         }
         Mock Invoke-LabCli -ModuleName HostedDeployment {
@@ -80,7 +91,7 @@ Describe 'Lab5 hosted Copilot deployment' {
             }
         }
         $before = $env:AZURE_DEV_USER_AGENT
-        $result = Deploy-HostedCopilot $script:Config -Force
+        $result = Deploy-HostedCopilot $script:Config -Force:$Force
         $result.Lab5HostedAgentVersion | Should -Be '3'
         $env:AZURE_DEV_USER_AGENT | Should -Be $before
         Test-Path -LiteralPath $script:PackagedWorkspace | Should -BeFalse
@@ -92,6 +103,10 @@ Describe 'Lab5 hosted Copilot deployment' {
             $Arguments[0] -notin @('env', 'deploy')
         }
         Should -Invoke Grant-HostedAccess -ModuleName HostedDeployment -Times 1
+        Should -Invoke Invoke-LabCli -ModuleName HostedDeployment -Times 1 -ParameterFilter {
+            $Arguments[0] -eq 'env' -and $Arguments[1] -eq 'set' -and
+            $Arguments[2] -eq 'COPILOT_MODEL_DEPLOYMENT_NAME' -and $Arguments[3] -eq 'bootcamp-chat'
+        }
     }
 
     It 'rejects a foreign agent before publishing tools or deploying code' {

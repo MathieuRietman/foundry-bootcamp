@@ -15,14 +15,14 @@ another's agents, connections or datasets. Model capacity lives in
 [`lab-config.json`](lab-config.json); see [Models and resources](#models-and-resources).
 
 Lab5 is included by default in the same `foundry-core.bicep` deployment and hook.
-It adds project `lab5` to Sir Prompts-a-Lot, `lab5-support-agent` and
+It prepares project `lab5`, `lab5-support-agent` and
 `lab5-support-agent-copilot`, four version-pinned service-desk skills, and
 `lab5-support-calls-<suffix>` on Python 3.13 Flex Consumption. It reuses the
-existing Storage, Search and monitoring. It adds `bootcamp-chat-test`, OpenAI
-`gpt-6.1-terra` version `2026-10-26`, shared by the managed and hosted Copilot
-agents at 50K tokens/minute to accommodate multi-tool turns.
-The standard support agent stays on `bootcamp-chat`; no extra account is
-created. Register `Microsoft.Web`, provide authenticated Azure CLI, and check
+existing Storage, Search and monitoring. All three support agents use the
+existing `bootcamp-chat` deployment (`gpt-5.4-mini`); no extra account is created.
+The upstream `bootcamp-chat-test` deployment is retained for compatibility but
+is no longer used by these agents; its configured capacity is still reserved.
+Register `Microsoft.Web`, provide authenticated Azure CLI, and check
 regional Flex quota before allocation. The MicroHack runner image has no azd, so
 `azd-bootstrap.ps1` installs pinned azd 1.40.0 (SHA-256 verified from its GitHub
 release) and the `azure.ai.agents`, `azure.ai.projects`, `azure.ai.skills` and
@@ -66,10 +66,11 @@ Native ingestion, retrieval, skills and Function use incur Azure charges.
 
 PowerShell deploys `bootcamp-project-monthly-15usd` through the
 [Foundry ARM cost-control API](https://learn.microsoft.com/azure/foundry/how-to/create-cost-controls#create-cost-controls-programmatically),
-without Python or extra infrastructure. Each of the two bootcamp Foundry accounts
-gets one control with **USD 15 per project per month**, grouping by `project`,
-and **Block at 100%**. This gives every existing and future project its own $15
-budget, including both `bootcamp` projects, `lab4-dev`, `lab4-test` and `lab5`.
+without Python or extra infrastructure. Each Foundry account selected through
+the supplied project resource IDs gets one control with **USD 15 per project
+per month**, grouping by `project`, and **Block at 100%**. Every existing and
+future project on that account gets its own $15 budget; project names do not
+need to be listed.
 Account-level controls avoid the preview limitation where project-owned controls
 count chat completions without blocking them, and do not prevent project deletion.
 
@@ -77,19 +78,19 @@ Controls start on the creation day (UTC) and end **2027-12-03 00:00 UTC,
 exclusive**. Reruns preserve the original start and reset period, do not move the
 end date, and skip unchanged controls. Review/extend the end date before expiry;
 an expired control stops blocking. Cost setup runs inside Lab5 provisioning for
-both accounts, not in the main deployment hook. Skipping Lab5 skips this setup;
+its shared Foundry account, not in the main deployment hook. Skipping Lab5 skips this setup;
 standalone hosted deployment configures its target account.
 During either deployment, cost setup is **best effort**: no readback verification,
 account-update polling or HTTP retries; each cost HTTP request has a 15-second
 timeout. API failures warn and deployment continues, so budgets or telemetry may
 remain unconfigured. Existing settings are read only to avoid unnecessary writes
 and preserve budget dates. Budgets are submitted before telemetry account updates.
-To apply only the controls to an existing environment, supply one project ID
-from each bootcamp account (no agents are redeployed or invoked):
+To apply only the controls to an existing environment, supply any existing project
+ID on the target Foundry account (no agents are redeployed or invoked):
 
 ```powershell
 .\labautomation\lab5\deploy-cost-controls.ps1 -ProjectResourceId @(
-    "<primary-bootcamp-project-ARM-ID>", "<secondary-bootcamp-project-ARM-ID>")
+    "<existing-project-ARM-ID>")
 ```
 
 An organizer can explicitly pass `-EndDate "<future-UTC-date>"` to extend the
@@ -100,7 +101,7 @@ Controls are created sequentially because overlapping preview creates can
 return HTTP 409.
 
 Deployment also connects **cost usage telemetry** to the existing Application
-Insights resource in the same bootcamp resource group. Each account gets a
+Insights resource in the same resource group. Each selected account gets a
 managed-identity `bootcamp-cost-telemetry` connection and the account setting
 `properties.costControlConnections.appInsightsConnectionId`. Project tracing
 connections alone do not configure this setting. The account managed identity
@@ -132,7 +133,8 @@ blocking does not require Event Grid or Application Insights.
 ### Lab5 hosted Copilot SDK demo
 
 The hook also deploys **`lab5-support-agent-hosted`**, a separate Python
-GitHub Copilot SDK agent. The existing managed Copilot agent is unchanged.
+GitHub Copilot SDK agent alongside the managed Copilot agent. Both use
+`bootcamp-chat`.
 `lab5/hosted-agent/main.py` runs the SDK harness; `toolbox.py` handles Foundry
 MCP and single-use write approvals. Packaging copies the existing
 `support-agent-copilot.json` and the four reviewed skill folders, so instructions,
@@ -161,11 +163,24 @@ PowerShell and azd to that environment, select its subscription, then run:
 The script reconciles the target account's per-project cost control, then
 discovers the existing Copilot agent's model and MCP endpoints.
 It does not rebuild the rest of the lab or send test traffic. Reruns keep an
-active hosted baseline; pass `-Force` to deploy reviewed code/config changes.
+active hosted baseline when its model still matches; a model change creates a
+new hosted version. Run the main Lab5 provisioning first to move the managed
+Copilot agent to `bootcamp-chat`. Pass `-Force` for source-only hosted changes.
 The main provisioning hook also performs no hosted-agent smoke invocations.
 
 The hosted demo exposes **Responses 2.0.0**, using the official Responses
 server for JSON, SSE, conversation history and native MCP approval items.
+SSE clients receive SDK text deltas while the turn is running, rather than only
+after completion. The local browser demo still waits for the full JSON response.
+Logs include first-text/total/setup time, MCP/token-lookup time, model token
+usage and SDK retry notifications (including a rate-limit indicator when
+reported). These diagnostic lines do not contain prompts, tool arguments,
+tool results or bearer tokens. Retry events do not expose every HTTP attempt.
+Model and MCP requests share Azure Identity's asynchronous bearer-token policy,
+which caches and refreshes tokens, and MCP requests reuse one HTTP client.
+Shutdown drains the Responses host before closing the SDK, HTTP client and
+credential. Streaming improves perceived latency; it does not remove model or
+quota delays.
 Use the standard Foundry chat playground or Responses client with
 `{"input":"..."}`. Continue with `previous_response_id` or the same conversation.
 The direct route is
@@ -314,8 +329,8 @@ approval; call creation, updates and deletion retain mandatory approval.
 The clock connection remains available but is not attached to either agent.
 
 The lab5 knowledge base uses `bootcamp-judge` (`gpt-5.4-nano`) for retrieval
-planning, separating those requests from the standard agent's `bootcamp-chat`
-and Copilot's `bootcamp-chat-test` deployments.
+planning, separating those requests from the `bootcamp-chat` deployment shared
+by the standard, managed Copilot and hosted agents.
 Vector ingestion still uses `bootcamp-embedding` (`text-embedding-3-small`).
 Retrieval shares the judge deployment's quota with continuous evaluations;
 this change does not eliminate rate limits or increase model quota.
@@ -335,8 +350,8 @@ minutes to propagate; no subscription-wide reader role or polling is added.
 
 All standard lab5 traffic, evaluation and optimization exercises target
 `lab5-support-agent`. Copilot consumes more tokens and is retained only for
-optional manual comparison; a separate deployment isolates its quota,
-but does not guarantee that a Copilot turn fits that limit. The traffic script
+optional manual comparison. All three agents share `bootcamp-chat` quota;
+this does not guarantee that a Copilot turn fits that limit. The traffic script
 requires `-IncludeCopilot` to run its optional two-turn comparison.
 
 `customer-support-guardrail` blocks detected PII in lab5 agent output using the
@@ -431,7 +446,7 @@ The RG-scoped `foundry-core.bicep` declares these choices, using the stable
 | Chat | Deployment `bootcamp-chat`; OpenAI `gpt-5.4-mini`, version `2026-03-17`; GlobalStandard; capacity **80** |
 | Evaluation judge | Deployment `bootcamp-judge`; OpenAI `gpt-5.4-nano`, version `2026-03-17`; GlobalStandard; capacity **150** |
 | Embedding | Deployment `bootcamp-embedding`; OpenAI `text-embedding-3-small`, version `1`; GlobalStandard; capacity **50**; default **1536** dimensions |
-| Optional lab5 Copilot chat | Deployment `bootcamp-chat-test`; OpenAI `gpt-6.1-terra`, version `2026-10-26`; GlobalStandard; capacity **20** |
+| Retained upstream test chat (unused by Lab5 agents) | Deployment `bootcamp-chat-test`; OpenAI `gpt-6.1-terra`, version `2026-10-26`; GlobalStandard; capacity **20** |
 
 Deployments live on the account, so every lab project shares the same four
 deployments and the same per-deployment TPM. Splitting labs into projects adds

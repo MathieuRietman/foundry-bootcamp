@@ -1,25 +1,39 @@
 """Foundry owns tool credentials and the Code Interpreter sandbox."""
 
-import asyncio
 import json
+import logging
 import uuid
+from time import perf_counter
 
-import httpx
+logger = logging.getLogger(__name__)
 
 
 class Toolbox:
-    def __init__(self, endpoint, credential):
+    def __init__(self, endpoint, bearer_token, http):
         self.endpoint = endpoint
-        self.credential = credential
+        self.bearer_token = bearer_token
+        self.http = http
 
     async def rpc(self, method, params):
-        token = await asyncio.to_thread(self.credential.get_token, "https://ai.azure.com/.default")
-        request_id = str(uuid.uuid4())
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(
+        started = perf_counter()
+        token_ms, response = None, None
+        try:
+            token = await self.bearer_token()
+            token_ms = round((perf_counter() - started) * 1000)
+            request_id = str(uuid.uuid4())
+            response = await self.http.post(
                 self.endpoint,
-                headers={"Authorization": f"Bearer {token.token}", "Accept": "application/json, text/event-stream"},
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
                 json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+            )
+        finally:
+            logger.info(
+                "toolbox_rpc method=%s tool=%s token_ms=%s duration_ms=%d status=%s",
+                method,
+                params.get("name", "-"),
+                token_ms,
+                round((perf_counter() - started) * 1000),
+                response.status_code if response is not None else None,
             )
         response.raise_for_status()
         if response.headers.get("content-type", "").startswith("text/event-stream"):
@@ -53,10 +67,11 @@ class Approvals:
 
     def __init__(self):
         self.pending = None
+        self.new_id = lambda: str(uuid.uuid4())
 
     def propose(self, name, arguments):
         if self.pending is None:
-            self.pending = {"id": str(uuid.uuid4()), "name": name, "arguments": json.loads(json.dumps(arguments))}
+            self.pending = {"id": self.new_id(), "name": name, "arguments": json.loads(json.dumps(arguments))}
         return {"approval_required": self.pending, "executed": False}
 
     async def resolve(self, decision, toolbox):

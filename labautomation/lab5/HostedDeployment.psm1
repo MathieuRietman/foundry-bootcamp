@@ -85,7 +85,9 @@ function Deploy-HostedCopilot {
             throw "Existing agent '$name' is not owned by the hosted demo."
         }
     }
-    if (-not $Force -and $versions.Count -and $versions[0].status -eq 'active') {
+    if (-not $Force -and $versions.Count -and $versions[0].status -eq 'active' -and
+        $versions[0].definition['environment_variables'] -and
+        $versions[0].definition.environment_variables['AZURE_AI_MODEL_DEPLOYMENT_NAME'] -eq $Config.COPILOT_MODEL_DEPLOYMENT_NAME) {
         Grant-HostedAccess $Config $versions[0]
         return @{
             Lab5HostedAgentName = $name; Lab5HostedAgentVersion = [string]$versions[0].version
@@ -128,8 +130,9 @@ function Deploy-HostedCopilot {
         }
         $null = Invoke-LabCli azd @('deploy', $name, '--no-prompt', '-e', $environment)
         $saved = @(Get-HostedVersions $Config 'agents' $name | Sort-Object { [int]$_.version } -Descending)[0]
-        if ($saved.status -ne 'active' -or $saved.definition.kind -ne 'hosted') {
-            throw 'The hosted Copilot SDK agent did not become active.'
+        if ($saved.status -ne 'active' -or $saved.definition.kind -ne 'hosted' -or
+            $saved.definition.environment_variables['AZURE_AI_MODEL_DEPLOYMENT_NAME'] -ne $Config.COPILOT_MODEL_DEPLOYMENT_NAME) {
+            throw 'The hosted Copilot SDK agent did not become active with the configured model.'
         }
         Grant-HostedAccess $Config $saved
         return @{

@@ -897,28 +897,8 @@ resource lab5ProvisionerSearchData 'Microsoft.Authorization/roleAssignments@2022
   }
 }
 
-resource lab5ProjectTelemetryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableLab5) {
-  name: guid(insights.id, lab5Project.id, monitoringMetricsPublisherRoleId)
-  scope: insights
-  properties: {
-    roleDefinitionId: monitoringMetricsPublisherRoleId
-    principalId: lab5Project.identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-resource lab5ProjectTraceReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableLab5) {
-  name: guid(insights.id, lab5Project.id, monitoringReaderRoleId)
-  scope: insights
-  properties: {
-    roleDefinitionId: monitoringReaderRoleId
-    principalId: lab5Project.identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
 resource lab5EvalsStorageConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-09-01' = if (enableLab5) {
-  parent: lab5Project
+  parent: projects[lab5]
   name: 'lab5-evals-storage'
   properties: {
     category: 'AzureStorageAccount'
@@ -932,91 +912,12 @@ resource lab5EvalsStorageConnection 'Microsoft.CognitiveServices/accounts/projec
   }
 }
 
-resource lab5Telemetry 'Microsoft.CognitiveServices/accounts/projects/connections@2025-10-01-preview' = if (enableLab5) {
-  parent: lab5Project
-  name: 'lab5-telemetry'
-  properties: {
-    category: 'AppInsights'
-    authType: 'ProjectManagedIdentity'
-    audience: 'https://monitor.azure.com/'
-    target: insights.id
-    isSharedToAll: true
-    metadata: {
-      ApiType: 'Azure'
-      ResourceId: insights.id
-      ApplicationInsightsConnectionString: insights.properties.ConnectionString
-    }
-  }
-}
-
-// Lab 4 release loop: separate dev and test projects that share the account's bootcamp-chat deployment.
-// Projects are created one at a time because the provider rejects concurrent updates on the parent account.
-@batchSize(1)
-resource lab4Projects 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = [for environment in lab4Environments: if (enableLab4) {
-  parent: account
-  name: 'lab4-${environment}'
-  location: location
-  identity: { type: 'SystemAssigned' }
-  properties: {
-    displayName: 'Lab 4 - Deploy it (${environment})'
-    description: 'Hosted-agent ${environment} environment for the deploy, validate, promote and roll back release loop.'
-  }
-  dependsOn: [project, lab5Project]
-}]
-
-// The hosted agent runs as the project identity and calls the shared chat deployment on the account.
-resource lab4ProjectFoundryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (environment, i) in lab4Environments: if (enableLab4) {
-  name: guid(account.id, lab4Projects[i].id, azureAiUserRoleId)
-  scope: account
-  properties: {
-    roleDefinitionId: azureAiUserRoleId
-    principalId: lab4Projects[i].identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}]
-
-resource lab4ProjectTelemetryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (environment, i) in lab4Environments: if (enableLab4) {
-  name: guid(insights.id, lab4Projects[i].id, monitoringMetricsPublisherRoleId)
-  scope: insights
-  properties: {
-    roleDefinitionId: monitoringMetricsPublisherRoleId
-    principalId: lab4Projects[i].identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}]
-
-resource lab4ProjectTraceReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (environment, i) in lab4Environments: if (enableLab4) {
-  name: guid(insights.id, lab4Projects[i].id, monitoringReaderRoleId)
-  scope: insights
-  properties: {
-    roleDefinitionId: monitoringReaderRoleId
-    principalId: lab4Projects[i].identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}]
-
-resource lab4Telemetry 'Microsoft.CognitiveServices/accounts/projects/connections@2025-10-01-preview' = [for (environment, i) in lab4Environments: if (enableLab4) {
-  parent: lab4Projects[i]
-  name: 'lab4-${environment}-telemetry'
-  properties: {
-    category: 'AppInsights'
-    authType: 'ProjectManagedIdentity'
-    audience: 'https://monitor.azure.com/'
-    target: insights.id
-    isSharedToAll: true
-    metadata: {
-      ApiType: 'Azure'
-      ResourceId: insights.id
-      ApplicationInsightsConnectionString: insights.properties.ConnectionString
-    }
-  }
-}]
-
 resource lab5KnowledgeConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-10-01-preview' = if (enableLab5) {
   parent: projects[lab5]
   name: 'lab5-support-knowledge'
   properties: {
     category: 'RemoteTool'
+    #disable-next-line BCP036
     authType: 'ProjectManagedIdentity'
     audience: 'https://search.azure.com/'
     target: 'https://${search.name}.search.windows.net/knowledgebases/lab5-support-knowledge/mcp?api-version=2026-11-01-preview'
@@ -1052,9 +953,6 @@ output StorageAccountResourceId string = storage.id
 output ChatDeploymentName string = chat.name
 output JudgeDeploymentName string = judge.name
 output EmbeddingDeploymentName string = embedding.name
-output SecondaryFoundryProjectEndpoint string = uri(secondaryAccount.properties.endpoints['AI Foundry API'], 'api/projects/${secondaryProject.name}')
-output SecondaryFoundryProjectResourceId string = secondaryProject.id
-output SecondaryChatDeploymentName string = secondaryChat.name
 output McpServerUrl string = mcpConnection.properties.target
 output McpConnectionName string = mcpConnection.name
 output SearchEndpoint string = 'https://${search.name}.search.windows.net'

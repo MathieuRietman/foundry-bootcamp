@@ -218,7 +218,7 @@ function Deploy-Copilot([hashtable]$Config) {
             AZURE_AI_PROJECT_ID = $Config.AZURE_AI_PROJECT_RESOURCE_ID
             AZURE_AI_PROJECT_RESOURCE_ID = $Config.AZURE_AI_PROJECT_RESOURCE_ID
             AZURE_AI_ACCOUNT_NAME = $Config.AZURE_AI_ACCOUNT_NAME
-            AZURE_AI_PROJECT_NAME = 'lab5'
+            AZURE_AI_PROJECT_NAME = $Config.AZURE_AI_PROJECT_NAME
             COPILOT_MODEL_DEPLOYMENT_NAME = $Config.COPILOT_MODEL_DEPLOYMENT_NAME
             CALCULATOR_MODEL_DEPLOYMENT_NAME = $Config.COPILOT_MODEL_DEPLOYMENT_NAME
             AZURE_AI_MODEL_DEPLOYMENT_NAME = $Config.COPILOT_MODEL_DEPLOYMENT_NAME
@@ -404,7 +404,8 @@ $config = @{
     AZURE_TENANT_ID = $context.Tenant.Id; AZURE_SUBSCRIPTION_ID = $SubscriptionId
     AZURE_RESOURCE_GROUP = $ResourceGroupName; AZURE_LOCATION = $Outputs.Region
     AZURE_AI_ACCOUNT_NAME = $Outputs.FoundryAccountName
-    AZURE_AI_PROJECT_NAME = 'lab5'; AZURE_AI_PROJECT_ENDPOINT = $Outputs.Lab5ProjectEndpoint
+    AZURE_AI_PROJECT_NAME = ($Outputs.Lab5ProjectResourceId -split '/')[-1]
+    AZURE_AI_PROJECT_ENDPOINT = $Outputs.Lab5ProjectEndpoint
     AZURE_AI_PROJECT_RESOURCE_ID = $Outputs.Lab5ProjectResourceId
     AZURE_KNOWLEDGE_STORAGE_RESOURCE_ID = $Outputs.StorageAccountResourceId
     AZURE_KNOWLEDGE_STORAGE_ENDPOINT = "https://$($Outputs.StorageAccountName).blob.core.windows.net/"
@@ -414,7 +415,7 @@ $config = @{
     DATE_TIME_MCP_ENDPOINT = $Outputs.McpServerUrl
     CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = $Outputs.Lab5GuardrailResourceId
     MODEL_DEPLOYMENT_NAME = $Outputs.ChatDeploymentName
-    COPILOT_MODEL_DEPLOYMENT_NAME = $Outputs.Lab5CopilotChatDeploymentName
+    COPILOT_MODEL_DEPLOYMENT_NAME = $Outputs.ChatDeploymentName
     JUDGE_MODEL_DEPLOYMENT_NAME = $Outputs.JudgeDeploymentName
     EMBEDDING_MODEL_DEPLOYMENT_NAME = $Outputs.EmbeddingDeploymentName
     KNOWLEDGE_PUBLIC_ACCESS_APPROVED = 'true'
@@ -422,8 +423,7 @@ $config = @{
 }
 Assert-LabScope $config
 Assert-SupportGuardrail $config
-Sync-LabCostControls -ProjectResourceId @(
-    $Outputs.FoundryProjectResourceId, $Outputs.SecondaryFoundryProjectResourceId) -BestEffort
+Sync-LabCostControls -ProjectResourceId $config.AZURE_AI_PROJECT_RESOURCE_ID -BestEffort
 $work = Join-Path ([IO.Path]::GetTempPath()) "bootcamp-lab5-$([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $work
 try {
