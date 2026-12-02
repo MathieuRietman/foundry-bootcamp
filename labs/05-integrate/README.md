@@ -386,6 +386,13 @@ execution data in Application Insights. A multi-turn conversation can have
 multiple traces. If no separate conversations page is offered, use the
 Conversation ID in the trace list / User view.
 
+**OpenTelemetry** is an open standard and toolkit for collecting and exporting
+traces, metrics and logs across services.
+
+In the top-right corner of the traces page, select **Open in Azure Monitor**
+to open the connected **Application Insights** resource. From there, select
+**Explore in Grafana**, if available, to explore the telemetry in Grafana.
+
 ### 4. Inspect monitoring and continuous evaluation (6 minutes)
 
 1. On the agent, select **Monitor**. Set the same time range as your traces.
