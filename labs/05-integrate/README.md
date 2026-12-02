@@ -85,8 +85,8 @@ The prompt and managed Copilot agents attach tools directly. The hosted agent
 uses the `lab5-hosted-support-tools` toolbox through one MCP endpoint. Both
 Copilot variants use the `servicedesk-*` skills. All three use
 `customer-support-guardrail`; support-call writes require explicit approval.
-The local demo app offers the prompt and managed Copilot agents, not the hosted
-agent. Keep the prompt agent selected for the standard exercises.
+The local demo app offers all three agents. Keep the prompt agent selected for
+the standard exercises.
 
 ## Quick start
 
@@ -223,6 +223,8 @@ environment or API key is required.
    AGENT_LAB5_SUPPORT_AGENT_VERSION=<saved-support-version>
    AGENT_LAB5_SUPPORT_AGENT_COPILOT_NAME=lab5-support-agent-copilot
    AGENT_LAB5_SUPPORT_AGENT_COPILOT_VERSION=<saved-copilot-version>
+   AGENT_LAB5_SUPPORT_AGENT_HOSTED_NAME=lab5-support-agent-hosted
+   AGENT_LAB5_SUPPORT_AGENT_HOSTED_VERSION=<saved-hosted-version>
    ```
 2. Return to the **repository root**. If the terminal is still in
    `labs/05-integrate`, first run `cd ../..`; do not repeat this if
@@ -268,6 +270,11 @@ environment or API key is required.
 
    The selected demo caller is an explicit lookup key, not the signed-in user's
    identity. Never approve a proposed create, update or delete.
+
+   For an optional comparison, select **Copilot agent (preview)** or **Hosted
+   Copilot SDK agent** and repeat a read-only question. Changing the agent or
+   caller starts a separate conversation. The hosted agent also gets a runtime
+   session pinned to its configured saved version; the app never deploys it.
 
 5. Stop the local app with **Ctrl+C** in its terminal when you have enough
    evidence. App startup alone does not prove Azure access or successful
