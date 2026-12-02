@@ -12,7 +12,7 @@ and Application Insights tracing (#16), plus the pre-indexed baseline dataset
 
 Lab5 is included by default in the same `foundry-core.bicep` deployment and hook.
 It adds project `lab5` to Sir Prompts-a-Lot, `lab5-support-agent` and
-`lab5-support-agent-copilot`, three version-pinned service-desk skills, and
+`lab5-support-agent-copilot`, four version-pinned service-desk skills, and
 `lab5-support-calls-<suffix>` on Python 3.13 Flex Consumption. It reuses the
 existing Storage, Search and monitoring. It adds `bootcamp-chat-test`, OpenAI
 `gpt-6.1-terra` version `2026-10-26`, shared by the managed and hosted Copilot
@@ -45,6 +45,11 @@ the shared `SupportCalls` Table through the Function. Support-call history and
 CRUD use only the `lab5-support-calls` MCP service and Table Storage, never a
 Search index. Reruns preserve existing Table records and reuse matching
 agent/skill versions and Function packages.
+The `servicedesk-calls` skill distinguishes queue lists from counts, reads the
+current call before KB-backed analysis, and requires exact-field proposals,
+tool approval, the current etag and readback for changes. Both Copilot variants
+use it. Existing hosted baselines are deliberately preserved on reruns; deploy
+with `deploy-hosted-agent.ps1 -Force` to pick up changed packaged skills.
 New skill content requires an explicitly reviewed new version, not replacing v1.
 Read tools need no approval; create/update/delete always need approval.
 Native ingestion, retrieval, skills and Function use incur Azure charges.
@@ -122,7 +127,7 @@ The hook also deploys **`lab5-support-agent-hosted`**, a separate Python
 GitHub Copilot SDK agent. The existing managed Copilot agent is unchanged.
 `lab5/hosted-agent/main.py` runs the SDK harness; `toolbox.py` handles Foundry
 MCP and single-use write approvals. Packaging copies the existing
-`support-agent-copilot.json` and the three reviewed skill folders, so instructions,
+`support-agent-copilot.json` and the four reviewed skill folders, so instructions,
 model selection, tool allowlists and approval rules have one source of truth.
 
 The additional deployed item is **`lab5-hosted-support-tools`**, a Foundry

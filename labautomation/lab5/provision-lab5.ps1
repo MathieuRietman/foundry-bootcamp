@@ -161,7 +161,7 @@ function Find-AgentVersion([hashtable]$Config, [hashtable]$Agent) {
 }
 
 function Sync-Skills([hashtable]$Config) {
-    foreach ($name in @('servicedesk-triage', 'servicedesk-policy', 'servicedesk-export-calculation')) {
+    foreach ($name in @('servicedesk-calls', 'servicedesk-triage', 'servicedesk-policy', 'servicedesk-export-calculation')) {
         $args = @('ai', 'skill', 'show', $name, '--project-endpoint', $Config.AZURE_AI_PROJECT_ENDPOINT, '--output', 'json')
         $existing = Invoke-LabCli azd $args -AllowNotFound
         if (-not $existing) {

@@ -251,6 +251,45 @@ Describe 'Deployment checks are opt-in' {
             $Arguments[2] -in 'download', 'create', 'update', 'delete'
         }
     }
+
+    It 'publishes the new call workflow before attaching it and reuses existing specialist skills' {
+        $script:CallsSkillCreated = $false
+        Mock Invoke-LabCli {
+            if ($Arguments[2] -eq 'create') {
+                $script:CallsSkillCreated = $true
+                return ''
+            }
+            if ($Arguments[3] -eq 'servicedesk-calls' -and -not $script:CallsSkillCreated) { return $null }
+            return '{"default_version":"1"}'
+        }
+        Sync-Skills @{ AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/project' }
+        Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
+            $Arguments[2] -eq 'create' -and $Arguments[3] -eq 'servicedesk-calls' -and
+            (Test-Path -LiteralPath (Join-Path $Arguments[5] 'SKILL.md'))
+        }
+        Should -Invoke Invoke-LabCli -Times 0 -ParameterFilter {
+            $Arguments[2] -in 'update', 'delete' -or
+            ($Arguments[2] -eq 'create' -and $Arguments[3] -ne 'servicedesk-calls')
+        }
+        $agent = Get-AgentDefinition @{
+            MODEL_DEPLOYMENT_NAME = 'chat'; COPILOT_MODEL_DEPLOYMENT_NAME = 'copilot-chat'
+            CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/guardrail'
+            SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
+            KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://knowledge.example/mcp'
+        } 'support-agent-copilot.json'
+        @($agent.definition.skills | Where-Object name -eq 'servicedesk-calls').version | Should -Be '1'
+    }
+
+    It 'does not reuse a Copilot version missing the call workflow' {
+        $agent = @{ name = 'lab5-support-agent-copilot'; definition = @{
+            skills = @(@{ name = 'servicedesk-calls'; version = '1' })
+        } }
+        Mock Get-AgentVersions { @{
+            version = '1'; metadata = @{ bootcamp = 'foundry-bootcamp-lab5' }
+            definition = @{ skills = @(@{ name = 'servicedesk-triage'; version = '1' }) }
+        } }
+        Find-AgentVersion @{} $agent | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'MCP connection deployment' {

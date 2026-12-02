@@ -71,6 +71,9 @@ Describe 'Lab5 hosted Copilot deployment' {
                 $yaml | Should -Match ([regex]::Escape('/owned/account/raiPolicies/customer-support-guardrail'))
                 $yaml | Should -Not -Match '\$\{CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID\}'
                 Test-Path -LiteralPath 'support-agent-copilot.json' | Should -BeTrue
+                Test-Path -LiteralPath 'skills\servicedesk-calls\SKILL.md' | Should -BeTrue
+                $definition = Get-Content -LiteralPath 'support-agent-copilot.json' -Raw | ConvertFrom-Json
+                @($definition.skills | Where-Object name -eq 'servicedesk-calls').version | Should -Be '1'
                 Test-Path -LiteralPath 'skills\servicedesk-triage\SKILL.md' | Should -BeTrue
                 Test-Path -LiteralPath 'skills\servicedesk-policy\SKILL.md' | Should -BeTrue
                 Test-Path -LiteralPath 'skills\servicedesk-export-calculation\SKILL.md' | Should -BeTrue
