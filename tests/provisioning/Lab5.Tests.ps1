@@ -3,6 +3,7 @@ BeforeAll {
     Import-Module (Join-Path $script:Lab5Root 'Lab5Deployment.psm1')
     Import-Module (Join-Path $script:Lab5Root 'KnowledgeDeployment.psm1')
     Import-Module (Join-Path $script:Lab5Root 'McpDeployment.psm1')
+    function Publish-ProvisioningBlob { param($Uri, $Bytes, $ContentType) }
     $tokens = $null
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile(
@@ -250,6 +251,45 @@ Describe 'Deployment checks are opt-in' {
             $Arguments[2] -in 'download', 'create', 'update', 'delete'
         }
     }
+
+    It 'publishes the new call workflow before attaching it and reuses existing specialist skills' {
+        $script:CallsSkillCreated = $false
+        Mock Invoke-LabCli {
+            if ($Arguments[2] -eq 'create') {
+                $script:CallsSkillCreated = $true
+                return ''
+            }
+            if ($Arguments[3] -eq 'servicedesk-calls' -and -not $script:CallsSkillCreated) { return $null }
+            return '{"default_version":"1"}'
+        }
+        Sync-Skills @{ AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/project' }
+        Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
+            $Arguments[2] -eq 'create' -and $Arguments[3] -eq 'servicedesk-calls' -and
+            (Test-Path -LiteralPath (Join-Path $Arguments[5] 'SKILL.md'))
+        }
+        Should -Invoke Invoke-LabCli -Times 0 -ParameterFilter {
+            $Arguments[2] -in 'update', 'delete' -or
+            ($Arguments[2] -eq 'create' -and $Arguments[3] -ne 'servicedesk-calls')
+        }
+        $agent = Get-AgentDefinition @{
+            MODEL_DEPLOYMENT_NAME = 'chat'; COPILOT_MODEL_DEPLOYMENT_NAME = 'copilot-chat'
+            CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/guardrail'
+            SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
+            KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://knowledge.example/mcp'
+        } 'support-agent-copilot.json'
+        @($agent.definition.skills | Where-Object name -eq 'servicedesk-calls').version | Should -Be '1'
+    }
+
+    It 'does not reuse a Copilot version missing the call workflow' {
+        $agent = @{ name = 'lab5-support-agent-copilot'; definition = @{
+            skills = @(@{ name = 'servicedesk-calls'; version = '1' })
+        } }
+        Mock Get-AgentVersions { @{
+            version = '1'; metadata = @{ bootcamp = 'foundry-bootcamp-lab5' }
+            definition = @{ skills = @(@{ name = 'servicedesk-triage'; version = '1' }) }
+        } }
+        Find-AgentVersion @{} $agent | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'MCP connection deployment' {
@@ -447,12 +487,79 @@ Describe 'Copilot preview activation' {
     }
 }
 
+Describe 'Lab5 evaluation dataset upload' {
+    BeforeEach {
+        $script:DatasetRoot = Join-Path $TestDrive 'evaluation-assets'
+        $null = New-Item -ItemType Directory -Path $script:DatasetRoot -Force
+        $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $script:Lab5Root '..\dataset\lab5-assets-v1.zip'))
+        try {
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('support-golden-v2.jsonl'),
+                (Join-Path $script:DatasetRoot 'support-golden-v2.jsonl'), $true)
+        } finally { $archive.Dispose() }
+        $script:DatasetConfig = @{
+            Lab5AssetRoot = $script:DatasetRoot
+            AZURE_AI_PROJECT_ENDPOINT = 'https://foundry.example/api/projects/lab5'
+            AZURE_KNOWLEDGE_STORAGE_ENDPOINT = 'https://storage.example.blob.core.windows.net/'
+            TestDataset = $null
+        }
+        Mock Publish-ProvisioningBlob {}
+        Mock Invoke-LabRequest {
+            if ($Method -eq 'PATCH') { $Config.TestDataset = $Definition.Clone() }
+            $Config.TestDataset
+        }
+    }
+
+    It 'uploads the packaged JSONL separately and registers it once without running evaluations' {
+        $first = Sync-Lab5EvaluationDataset $script:DatasetConfig
+        $second = Sync-Lab5EvaluationDataset $script:DatasetConfig
+        $second.Lab5EvaluationDatasetName | Should -Be $first.Lab5EvaluationDatasetName
+        $second.Lab5EvaluationDatasetVersion | Should -Be '1'
+        $expected = [IO.File]::ReadAllBytes((Join-Path $script:DatasetRoot 'support-golden-v2.jsonl'))
+        Should -Invoke Publish-ProvisioningBlob -Times 2 -Exactly -ParameterFilter {
+            $Uri -eq 'https://storage.example.blob.core.windows.net/lab5-evaluations/support-golden-v2.jsonl' -and
+            [Convert]::ToHexString($Bytes) -eq [Convert]::ToHexString($expected) -and
+            $ContentType -eq 'application/jsonl; charset=utf-8'
+        }
+        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'PATCH' -and
+            $Uri -eq 'https://foundry.example/api/projects/lab5/datasets/lab5-support-golden-v2/versions/1?api-version=v1' -and
+            $Definition.type -eq 'uri_file' -and $Definition.connectionName -eq 'lab5-evals-storage'
+        }
+        Should -Invoke Invoke-LabRequest -Times 2 -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-LabRequest -Times 0 -ParameterFilter { $Method -eq 'POST' }
+    }
+
+    It 'does not overwrite a registered dataset version with different content' {
+        $null = Sync-Lab5EvaluationDataset $script:DatasetConfig
+        $script:DatasetConfig.TestDataset.tags.sha256 = 'different'
+        { Sync-Lab5EvaluationDataset $script:DatasetConfig } | Should -Throw '*publish a new version*'
+        Should -Invoke Publish-ProvisioningBlob -Times 1 -Exactly
+        Should -Invoke Invoke-LabRequest -Times 1 -Exactly -ParameterFilter { $Method -eq 'PATCH' }
+    }
+
+    It 'rejects incomplete or duplicate evaluation rows before uploading: <Problem>' -ForEach @(
+        @{ Problem = 'missing answer' }
+        @{ Problem = 'duplicate ID' }
+    ) {
+        $path = Join-Path $script:DatasetRoot 'support-golden-v2.jsonl'
+        $row = Get-Content -LiteralPath $path -First 1 | ConvertFrom-Json -AsHashtable
+        if ($Problem -eq 'missing answer') { $row.Remove('ground_truth') }
+        $text = $row | ConvertTo-Json -Compress
+        if ($Problem -eq 'duplicate ID') { $text = "$text`n$text" }
+        Set-Content -LiteralPath $path -Value $text
+        { Sync-Lab5EvaluationDataset $script:DatasetConfig } | Should -Throw '*Lab5 evaluation dataset*'
+        Should -Invoke Publish-ProvisioningBlob -Times 0
+        Should -Invoke Invoke-LabRequest -Times 0
+    }
+}
+
 Describe 'Integrated lab5 data and reruns' {
-    It 'packages exactly the supplied ingestion files without golden test answers' {
+    It 'packages ingestion and evaluation data separately without indexing golden answers' {
         $source = Join-Path $PSScriptRoot '..\..\labs\05-integrate\data'
         $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $script:Lab5Root '..\dataset\lab5-assets-v1.zip'))
         try {
-            $expected = @(Get-ChildItem (Join-Path $source 'knowledge-documents'), (Join-Path $source 'call-records') -Recurse -File)
+            $expected = @(Get-ChildItem (Join-Path $source 'knowledge-documents'), (Join-Path $source 'call-records') -Recurse -File) +
+                @(Get-Item (Join-Path $source 'support-golden-v2.jsonl'))
             @($archive.Entries | Where-Object { $_.Name }).Count | Should -Be $expected.Count
             foreach ($file in $expected) {
                 $relative = [IO.Path]::GetRelativePath($source, $file.FullName).Replace('\', '/')
