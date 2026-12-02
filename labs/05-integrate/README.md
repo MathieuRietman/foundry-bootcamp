@@ -85,6 +85,17 @@ the toggle. Fleet, Operations and cost features are previews, and labels can
 vary. The walkthrough is grounded in current Microsoft documentation; it has
 not yet been verified end to end in the participant environment.
 
+### Already deployed versus what you do
+
+| Already deployed by provisioning | You run and explore during the lab |
+|---|---|
+| Foundry project `lab5` with the support, Copilot and hosted agents | Generate traffic with the notebook, PowerShell script or local demo app |
+| Configured tools, support knowledge and synthetic support-call history | Follow conversations, inspect tool calls and compare answers |
+| Application Insights tracing and the support agent's continuous evaluation rule | Inspect traces, metrics, evaluation scores and costs |
+| Azure Policy assignments and the support guardrail | Test policy and PII boundaries, create a custom evaluation and start a quality optimization |
+
+No new infrastructure or agent deployment is required.
+
 ## Quick start
 
 ### Optional: use the Dev Container or GitHub Codespaces
