@@ -56,13 +56,6 @@ does not isolate the effect of either one.
 | Azure Policy assignments and the support guardrail | Test policy and PII boundaries and start a quality optimization |
 
 No new infrastructure or agent deployment is required.
-Under **Data > Datasets**, `skill_*` entries are backing packages for native
-skills, even if the portal labels them **Evaluation**. Keep them; use
-`lab5-support-golden-v2` for the supplied evaluation data. Traffic generation
-instead uses `data/support-call-tests.jsonl` for history and approval scenarios.
-
-Model/tool requests, continuous evaluation, optimization and supporting Azure
-services incur charges. Start with one traffic route and one round.
 
 ## What you will build
 
