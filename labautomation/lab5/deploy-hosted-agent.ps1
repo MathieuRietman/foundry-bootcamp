@@ -20,7 +20,7 @@ if (-not $context -or $context.Subscription.Id -ne $config.AZURE_SUBSCRIPTION_ID
     throw 'Select the target subscription in Azure PowerShell before deploying.'
 }
 $config.AZURE_TENANT_ID = $context.Tenant.Id
-Sync-LabCostControls -ProjectResourceId $ProjectResourceId
+Sync-LabCostControls -ProjectResourceId $ProjectResourceId -BestEffort
 $project = Invoke-LabRequest $config GET "https://management.azure.com$ProjectResourceId`?api-version=2025-06-01"
 $config.AZURE_AI_PROJECT_ENDPOINT = $project.properties.endpoints['AI Foundry API']
 $config.AZURE_LOCATION = $project.location

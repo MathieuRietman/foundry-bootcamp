@@ -27,29 +27,6 @@ BeforeAll {
         param($PreferredLocations, $ResourceGroupName, $RgOwnerEntraObjectIds, $TemplateFile,
             $TemplateParameterObject, $DeploymentNamePrefix)
     }
-    function Initialize-TestCostControls([string]$Root) {
-        Get-Module Lab5Deployment | Remove-Module -Force
-        & (Get-Command Import-Module -CommandType Cmdlet) (Join-Path $Root 'lab5\Lab5Deployment.psm1') -Force
-        # Keep the mocked current module; the warm-cache reload has its own regression test.
-        Mock Import-Module {} -ParameterFilter { $Name -like '*Lab5Deployment.psm1' }
-        Mock Sync-LabCostTelemetry -ModuleName Lab5Deployment {}
-        Mock Get-AzContext -ModuleName Lab5Deployment {
-            @{ Subscription = @{ Id = '00000000-0000-0000-0000-000000000001' } }
-        }
-        Mock Invoke-LabRequest -ModuleName Lab5Deployment {
-            param($Config, $Method, $Uri, $Definition, [hashtable]$Headers = @{}, [switch]$AllowMissing)
-            $requestHeaders = $Headers.Clone()
-            $requestHeaders.Authorization = 'Bearer test-token'
-            $body = if ($null -ne $Definition) {
-                [Text.Encoding]::UTF8.GetBytes(($Definition | ConvertTo-Json -Depth 20))
-            } else { $null }
-            $response = Invoke-FakeAzureDataPlane -Uri $Uri -Method $Method -Headers $requestHeaders `
-                -Body $body -State $global:ProvisioningTestDataPlane
-            if ($response.StatusCode -eq 404 -and $AllowMissing) { return $null }
-            if ($response.StatusCode -ge 400) { throw "Cost-control ARM request failed: $($response.StatusCode)" }
-            $response.Content | ConvertFrom-Json -AsHashtable
-        }
-    }
     function Get-CompiledCore {
         param([switch]$IncludeLab5, [switch]$IncludeLab4)
         $compiled = Join-Path $TestDrive "core-$([guid]::NewGuid()).json"
@@ -255,7 +232,6 @@ Describe 'MicroHack Foundry provisioning hook' {
             @{ Token = ConvertTo-SecureString "e30.$payload.signature" -AsPlainText -Force }
         }
         $global:ProvisioningTestDataPlane = New-FakeAzureDataPlane
-        Initialize-TestCostControls (Join-Path $PSScriptRoot '..\..\labautomation')
         Mock Invoke-WebRequest {
             Invoke-FakeAzureDataPlane -Uri $Uri -Method $Method -Headers $Headers -Body $Body -State $global:ProvisioningTestDataPlane
         }
@@ -365,7 +341,6 @@ Describe 'MicroHack Foundry provisioning hook' {
         function global:azd {}
         $staged = Join-Path $TestDrive 'single-lab5'
         Copy-Item (Join-Path $PSScriptRoot '..\..\labautomation') $staged -Recurse
-        Initialize-TestCostControls $staged
         $global:Lab5ProvisionCount = 0
         Set-Content (Join-Path $staged 'lab5\provision-lab5.ps1') @'
 param($Outputs, $SubscriptionId, $ResourceGroupName)
@@ -412,12 +387,8 @@ $global:Lab5ProvisionCount++
         try {
             $credentials = @(& (Join-Path $staged 'deploy-lab.ps1') @script:Inputs)
             $global:Lab5ProvisionCount | Should -Be 1
-            $global:ProvisioningTestDataPlane.CostControls.Count | Should -Be 2
-            $requests = @($global:ProvisioningTestDataPlane.Requests)
-            $costRequests = @($requests | Where-Object Uri -like '*/costControls/*')
-            @($costRequests | Where-Object Method -eq 'Put').Count | Should -Be 2
-            $requests.IndexOf($costRequests[-1]) | Should -BeLessThan (
-                $requests.IndexOf(@($requests | Where-Object Uri -like '*blob.core.windows.net*')[0]))
+            @($global:ProvisioningTestDataPlane.Requests |
+                Where-Object Uri -like '*/costControls/*').Count | Should -Be 0
             ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5SupportAgentName' }).HackboxCredential.value |
                 Should -Be 'lab5-support-agent'
             ($credentials | Where-Object { $_.HackboxCredential.name -eq 'Lab5CopilotEvaluationStatus' }).HackboxCredential.value |
@@ -436,7 +407,6 @@ $global:Lab5ProvisionCount++
         function global:azd {}
         $staged = Join-Path $TestDrive 'single-lab4'
         Copy-Item (Join-Path $PSScriptRoot '..\..\labautomation') $staged -Recurse
-        Initialize-TestCostControls $staged
         $global:Lab4ProvisionInputs = @()
         Set-Content (Join-Path $staged 'lab4\provision-lab4.ps1') @'
 param($Outputs, $SubscriptionId, $ResourceGroupName)
@@ -565,6 +535,8 @@ $global:Lab4ProvisionInputs += $Outputs
 
     It 'uses the platform helper in priority order for opted-in empty initial provisioning and publishes only successful public values' {
         $credentials = @(& $script:Hook @script:Inputs)
+        @($global:ProvisioningTestDataPlane.Requests |
+            Where-Object Uri -like '*/costControls/*').Count | Should -Be 0
         Should -Invoke Invoke-MhhDeploymentWithRegionFallback -Times 1 -Exactly -ParameterFilter {
             ($PreferredLocations -join ',') -eq 'region-first,region-second' -and
             $ResourceGroupName -eq 'participant' -and

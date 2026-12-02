@@ -4,12 +4,13 @@ BeforeAll {
     function Get-AzResource { param($ResourceGroupName, $ResourceType) }
     function Get-AzRoleAssignment { param($ObjectId, $Scope, $RoleDefinitionId) }
     function New-AzRoleAssignment { param($ObjectId, $Scope, $RoleDefinitionId) }
-    function Invoke-TestCostTelemetry([string]$Insights = '/subscriptions/sub/resourceGroups/lab/providers/Microsoft.Insights/components/appi') {
+    function Invoke-TestCostTelemetry([string]$Insights = '/subscriptions/sub/resourceGroups/lab/providers/Microsoft.Insights/components/appi',
+        [switch]$BestEffort) {
         & (Get-Module Lab5Deployment) {
-            param($Insights)
+            param($Insights, $BestEffort)
             Sync-LabCostTelemetry -AccountResourceId '/subscriptions/sub/resourceGroups/lab/providers/Microsoft.CognitiveServices/accounts/primary' `
-                -ApplicationInsightsResourceId $Insights
-        } $Insights
+                -ApplicationInsightsResourceId $Insights -BestEffort:$BestEffort
+        } $Insights $BestEffort
     }
 }
 
@@ -116,6 +117,37 @@ Describe 'Bootcamp cost usage telemetry' {
         } -ParameterFilter { $Method -eq 'GET' -and $Uri -like '*/accounts/primary?api-version=*' }
         Invoke-TestCostTelemetry
         Should -Invoke Start-Sleep -ModuleName Lab5Deployment -Times 1 -Exactly
+    }
+
+    It 'submits best-effort telemetry without polling or reading back connection and account writes' {
+        $global:CostTelemetryTestState.Account.properties.provisioningState = 'Accepted'
+        Mock Invoke-LabRequest -ModuleName Lab5Deployment {} -ParameterFilter { $Method -eq 'PATCH' }
+        Mock Write-Host -ModuleName Lab5Deployment {}
+        { Invoke-TestCostTelemetry -BestEffort } | Should -Not -Throw
+        Should -Invoke Start-Sleep -ModuleName Lab5Deployment -Times 0
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $Uri -like '*/accounts/primary?api-version=*'
+        }
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $Uri -like '*/connections/*'
+        }
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'PATCH' -and $NoRetry
+        }
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 0 -ParameterFilter { -not $NoRetry }
+        Should -Invoke Write-Host -ModuleName Lab5Deployment -Times 0
+    }
+}
+
+Describe 'Best-effort cost request transport' {
+    It 'forwards the no-retry option to the HTTP helper' {
+        Mock Invoke-ProvisioningRequest -ModuleName Lab5Deployment {
+            @{ StatusCode = 200; Content = '{}' }
+        }
+        Invoke-LabRequest @{} GET 'https://management.azure.com/test' -NoRetry
+        Should -Invoke Invoke-ProvisioningRequest -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
+            $NoRetry
+        }
     }
 }
 
@@ -261,5 +293,45 @@ Describe 'Bootcamp project cost controls' {
     It 'fails when readback does not contain the saved block' {
         Mock Invoke-LabRequest -ModuleName Lab5Deployment {}
         { Sync-LabCostControls -ProjectResourceId "$script:Primary/projects/lab5" } | Should -Throw '*readback differs*'
+    }
+
+    It 'submits best-effort budgets without readback and opts telemetry into the same fast mode' {
+        Mock Write-Host -ModuleName Lab5Deployment {}
+        Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
+            "$script:Secondary/projects/bootcamp") -BestEffort
+        $global:CostControlTestState.Count | Should -Be 2
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $AllowMissing -and $NoRetry
+        }
+        Should -Invoke Invoke-LabRequest -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
+            $Method -eq 'PUT' -and $NoRetry
+        }
+        Should -Invoke Sync-LabCostTelemetry -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter { $BestEffort }
+        Should -Invoke Write-Host -ModuleName Lab5Deployment -Times 0
+    }
+
+    It 'warns on a rejected best-effort budget but still attempts telemetry and the other account' {
+        Mock Invoke-LabRequest -ModuleName Lab5Deployment { throw 'Budget rejected' } -ParameterFilter {
+            $Method -eq 'PUT' -and $Uri -like '*/accounts/primary/*'
+        }
+        Mock Write-Warning -ModuleName Lab5Deployment {}
+        { Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
+            "$script:Secondary/projects/bootcamp") -BestEffort } | Should -Not -Throw
+        $global:CostControlTestState.Count | Should -Be 1
+        Should -Invoke Sync-LabCostTelemetry -ModuleName Lab5Deployment -Times 2 -Exactly
+        Should -Invoke Write-Warning -ModuleName Lab5Deployment -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*Budget rejected*'
+        }
+    }
+
+    It 'does not let best-effort telemetry failures block budgets or the other account' {
+        Mock Sync-LabCostTelemetry -ModuleName Lab5Deployment { throw 'Telemetry rejected' }
+        Mock Write-Warning -ModuleName Lab5Deployment {}
+        { Sync-LabCostControls -ProjectResourceId @("$script:Primary/projects/lab5",
+            "$script:Secondary/projects/bootcamp") -BestEffort } | Should -Not -Throw
+        $global:CostControlTestState.Count | Should -Be 2
+        Should -Invoke Write-Warning -ModuleName Lab5Deployment -Times 2 -Exactly -ParameterFilter {
+            $Message -like '*Telemetry rejected*'
+        }
     }
 }

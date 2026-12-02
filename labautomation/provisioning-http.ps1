@@ -17,10 +17,12 @@ function Invoke-ProvisioningRequest {
         [hashtable]$Headers = @{},
         [byte[]]$Body,
         [string]$ContentType,
-        [int[]]$AcceptStatus = @()
+        [int[]]$AcceptStatus = @(),
+        [switch]$NoRetry
     )
     $safeReplay = $Method -in @('Get', 'Head', 'Put')
-    for ($attempt = 1; $attempt -le 61; $attempt++) {
+    $maxAttempts = if ($NoRetry) { 1 } else { 61 }
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         $Headers.Authorization = "Bearer $(Get-ProvisioningToken $ResourceUrl)"
         if ($ResourceUrl -eq 'https://storage.azure.com/') {
             $Headers['x-ms-date'] = [DateTime]::UtcNow.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
@@ -31,7 +33,7 @@ function Invoke-ProvisioningRequest {
             Method = $Method
             Headers = $Headers
             SkipHttpErrorCheck = $true
-            TimeoutSec = 60
+            TimeoutSec = $(if ($NoRetry) { 15 } else { 60 })
             ErrorAction = 'Stop'
         }
         if ($null -ne $Body) { $request.Body = $Body }
@@ -39,7 +41,7 @@ function Invoke-ProvisioningRequest {
         try {
             $response = Invoke-WebRequest @request
         } catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException] {
-            if (-not $safeReplay -or $attempt -eq 61) {
+            if (-not $safeReplay -or $attempt -eq $maxAttempts) {
                 throw "Provisioning $Method request to $Uri failed: $($_.Exception.Message). Rerun provisioning to reconcile existing resources."
             }
             Start-Sleep -Seconds 10
@@ -52,7 +54,7 @@ function Invoke-ProvisioningRequest {
             ([uri]$Uri).DnsSafeHost.EndsWith('.services.ai.azure.com', [StringComparison]::OrdinalIgnoreCase) -and
             $response.Content -match '"code"\s*:\s*"ResourceNotFound"' -and
             $response.Content -match '"message"\s*:\s*"Subdomain does not map to a resource\."'
-        if ($routingPending -and $attempt -lt 61) {
+        if ($routingPending -and $attempt -lt $maxAttempts) {
             if ($attempt -eq 1) {
                 Write-Warning "Foundry endpoint routing is not ready for $Uri. Retrying for up to 10 minutes."
             }
@@ -63,7 +65,7 @@ function Invoke-ProvisioningRequest {
             return $response
         }
         # Rejected auth/throttling requests are safe to retry; uncertain creates are not.
-        if (($status -in @(403, 429) -or ($safeReplay -and $status -ge 500)) -and $attempt -lt 61) {
+        if (($status -in @(403, 429) -or ($safeReplay -and $status -ge 500)) -and $attempt -lt $maxAttempts) {
             Start-Sleep -Seconds 10
             continue
         }

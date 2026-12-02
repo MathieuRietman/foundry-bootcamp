@@ -33,7 +33,7 @@ function Invoke-LabCli {
 
 function Invoke-LabRequest {
     param([hashtable]$Config, [string]$Method, [string]$Uri, [object]$Definition,
-        [hashtable]$Headers = @{}, [switch]$AllowMissing)
+        [hashtable]$Headers = @{}, [switch]$AllowMissing, [switch]$NoRetry)
     $target = [uri]$Uri
     if ($target.Scheme -ne 'https') { throw 'Lab5 requires HTTPS endpoints.' }
     $audience = switch -Regex ($target.Host) {
@@ -46,6 +46,7 @@ function Invoke-LabRequest {
         Uri = $Uri; Method = $Method; ResourceUrl = $audience; Headers = $Headers.Clone()
         AcceptStatus = $(if ($AllowMissing) { @(404) } else { @() })
     }
+    if ($NoRetry) { $options.NoRetry = $true }
     if ($null -ne $Definition) {
         $options.Body = [Text.Encoding]::UTF8.GetBytes(($Definition | ConvertTo-Json -Depth 100 -Compress))
         $options.ContentType = 'application/json'
@@ -133,7 +134,7 @@ function Wait-LabCostAccount([string]$Uri) {
 }
 
 function Sync-LabCostTelemetry {
-    param([string]$AccountResourceId, [string]$ApplicationInsightsResourceId)
+    param([string]$AccountResourceId, [string]$ApplicationInsightsResourceId, [switch]$BestEffort)
     if ($AccountResourceId -notmatch '^(/subscriptions/[^/]+/resourceGroups/([^/]+))/providers/Microsoft\.CognitiveServices/accounts/[^/]+$') {
         throw 'Cost telemetry requires a Foundry account ARM resource ID.'
     }
@@ -149,11 +150,14 @@ function Sync-LabCostTelemetry {
     if ($ApplicationInsightsResourceId -notmatch "^$([regex]::Escape($groupId))/providers/Microsoft\.Insights/components/[^/]+$") {
         throw 'Cost telemetry must use Application Insights in the same bootcamp resource group.'
     }
-    Write-Host "Synchronizing account-level cost telemetry for $AccountResourceId; Azure account updates can take several minutes."
+    if (-not $BestEffort) {
+        Write-Host "Synchronizing account-level cost telemetry for $AccountResourceId; Azure account updates can take several minutes."
+    }
     $accountUri = "https://management.azure.com$AccountResourceId`?api-version=2026-11-15-preview"
-    $account = Wait-LabCostAccount $accountUri
+    $account = if ($BestEffort) { Invoke-LabRequest @{} GET $accountUri -NoRetry }
+        else { Wait-LabCostAccount $accountUri }
     if (-not $account.identity.principalId) { throw 'Cost telemetry requires the Foundry account managed identity.' }
-    $insights = Invoke-LabRequest @{} GET "https://management.azure.com$ApplicationInsightsResourceId`?api-version=2020-02-02"
+    $insights = Invoke-LabRequest @{} GET "https://management.azure.com$ApplicationInsightsResourceId`?api-version=2020-02-02" -NoRetry:$BestEffort
     $connectionId = "$AccountResourceId/connections/bootcamp-cost-telemetry"
     $connectionUri = "https://management.azure.com$connectionId`?api-version=2026-11-15-preview"
     $desired = @{
@@ -166,11 +170,13 @@ function Sync-LabCostTelemetry {
             }
         }
     }
-    $connection = Invoke-LabRequest @{} GET $connectionUri -AllowMissing
+    $connection = Invoke-LabRequest @{} GET $connectionUri -AllowMissing -NoRetry:$BestEffort
     if (-not (Test-LabContains $connection $desired)) {
-        $null = Invoke-LabRequest @{} PUT $connectionUri $desired
-        $connection = Invoke-LabRequest @{} GET $connectionUri
-        if (-not (Test-LabContains $connection $desired)) { throw 'Cost telemetry connection readback differs.' }
+        $null = Invoke-LabRequest @{} PUT $connectionUri $desired -NoRetry:$BestEffort
+        if (-not $BestEffort) {
+            $connection = Invoke-LabRequest @{} GET $connectionUri
+            if (-not (Test-LabContains $connection $desired)) { throw 'Cost telemetry connection readback differs.' }
+        }
     }
     $role = '3913510d-42f4-4e42-8a64-420c390055eb'
     if (-not (Get-AzRoleAssignment -ObjectId $account.identity.principalId -Scope $ApplicationInsightsResourceId -RoleDefinitionId $role)) {
@@ -182,20 +188,25 @@ function Sync-LabCostTelemetry {
         $desiredSettings = @{
             properties = @{ costControlConnections = @{ appInsightsConnectionId = $connectionId } }
         }
-        $null = Invoke-LabRequest @{} PATCH $accountUri $desiredSettings
-        $account = Wait-LabCostAccount $accountUri
-        if (-not (Test-LabContains $account $desiredSettings)) {
-            throw 'The account did not retain its cost-control Application Insights connection.'
+        $null = Invoke-LabRequest @{} PATCH $accountUri $desiredSettings -NoRetry:$BestEffort
+        if (-not $BestEffort) {
+            $account = Wait-LabCostAccount $accountUri
+            if (-not (Test-LabContains $account $desiredSettings)) {
+                throw 'The account did not retain its cost-control Application Insights connection.'
+            }
         }
     }
-    Write-Host "Cost telemetry verified: $AccountResourceId -> $ApplicationInsightsResourceId."
+    if (-not $BestEffort) {
+        Write-Host "Cost telemetry verified: $AccountResourceId -> $ApplicationInsightsResourceId."
+    }
 }
 
 function Sync-LabCostControls {
     param(
         [Parameter(Mandatory = $true)][string[]]$ProjectResourceId,
         [datetimeoffset]$EndDate = '2027-12-03T00:00:00Z',
-        [string]$ApplicationInsightsResourceId
+        [string]$ApplicationInsightsResourceId,
+        [switch]$BestEffort
     )
     $context = Get-AzContext
     $today = [datetime]::UtcNow.Date
@@ -214,49 +225,63 @@ function Sync-LabCostControls {
         }
     ) | Sort-Object -Unique
     foreach ($account in $accounts) {
-        Sync-LabCostTelemetry -AccountResourceId $account -ApplicationInsightsResourceId $ApplicationInsightsResourceId
-        $uri = "https://management.azure.com$account/costControls/bootcamp-project-monthly-15usd?api-version=2026-11-15-preview"
-        $existing = Invoke-LabRequest @{} GET $uri -AllowMissing
-        if ($existing -and ($existing.properties.category -ne 'Cost' -or $existing.properties.timeGrain -ne 'Monthly')) {
-            throw 'The named bootcamp cost control has a different budget type or reset period; review it explicitly.'
-        }
-        $start = if ($existing) { [datetimeoffset]$existing.properties.timePeriod.startDate }
-            else { [datetimeoffset]::new($today, [timespan]::Zero) }
-        $end = if ($existing -and -not $PSBoundParameters.ContainsKey('EndDate')) {
-            [datetimeoffset]$existing.properties.timePeriod.endDate
-        } else { $EndDate }
-        if ($end -le [datetimeoffset]::UtcNow) { throw 'The cost-control end date must be in the future; extend it explicitly.' }
-        if ($start -gt [datetimeoffset]::UtcNow -or $start -ge $end) {
-            throw 'The bootcamp cost control must start today or earlier and end after its start date.'
-        }
-        $desired = @{
-            properties = @{
-                category = 'Cost'; amount = 15; timeGrain = 'Monthly'
-                timePeriod = @{
-                    startDate = $start.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
-                    endDate = $end.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
-                }
-                # Account-level grouping also blocks chat completions in this preview.
-                grouping = @(@{ name = 'project'; type = 'AdditionalInfoKey' })
-                providerProperties = @{
-                    actions = @{
-                        Block_GreaterThanOrEqualTo_100_Percent = @{
-                            type = 'Block'; operator = 'GreaterThanOrEqualTo'
-                            threshold = 100; thresholdType = 'Percentage'
+        try {
+            $uri = "https://management.azure.com$account/costControls/bootcamp-project-monthly-15usd?api-version=2026-11-15-preview"
+            $existing = Invoke-LabRequest @{} GET $uri -AllowMissing -NoRetry:$BestEffort
+            if ($existing -and ($existing.properties.category -ne 'Cost' -or $existing.properties.timeGrain -ne 'Monthly')) {
+                throw 'The named bootcamp cost control has a different budget type or reset period; review it explicitly.'
+            }
+            $start = if ($existing) { [datetimeoffset]$existing.properties.timePeriod.startDate }
+                else { [datetimeoffset]::new($today, [timespan]::Zero) }
+            $end = if ($existing -and -not $PSBoundParameters.ContainsKey('EndDate')) {
+                [datetimeoffset]$existing.properties.timePeriod.endDate
+            } else { $EndDate }
+            if ($end -le [datetimeoffset]::UtcNow) { throw 'The cost-control end date must be in the future; extend it explicitly.' }
+            if ($start -gt [datetimeoffset]::UtcNow -or $start -ge $end) {
+                throw 'The bootcamp cost control must start today or earlier and end after its start date.'
+            }
+            $desired = @{
+                properties = @{
+                    category = 'Cost'; amount = 15; timeGrain = 'Monthly'
+                    timePeriod = @{
+                        startDate = $start.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                        endDate = $end.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                    }
+                    # Account-level grouping also blocks chat completions in this preview.
+                    grouping = @(@{ name = 'project'; type = 'AdditionalInfoKey' })
+                    providerProperties = @{
+                        actions = @{
+                            Block_GreaterThanOrEqualTo_100_Percent = @{
+                                type = 'Block'; operator = 'GreaterThanOrEqualTo'
+                                threshold = 100; thresholdType = 'Percentage'
+                            }
                         }
                     }
                 }
             }
-        }
-        if (-not (Test-LabCostControl $existing $desired)) {
-            $headers = if ($existing) { @{} } else { @{ 'If-None-Match' = '*' } }
-            $null = Invoke-LabRequest @{} PUT $uri $desired -Headers $headers
-            $existing = Invoke-LabRequest @{} GET $uri
             if (-not (Test-LabCostControl $existing $desired)) {
-                throw "Cost-control readback differs from the requested settings on $account."
+                $headers = if ($existing) { @{} } else { @{ 'If-None-Match' = '*' } }
+                $null = Invoke-LabRequest @{} PUT $uri $desired -Headers $headers -NoRetry:$BestEffort
+                if (-not $BestEffort) {
+                    $existing = Invoke-LabRequest @{} GET $uri
+                    if (-not (Test-LabCostControl $existing $desired)) {
+                        throw "Cost-control readback differs from the requested settings on $account."
+                    }
+                }
             }
+            if (-not $BestEffort) {
+                Write-Host "Cost control verified: $account, USD 15 per project/month, Block at 100%, ends $($desired.properties.timePeriod.endDate). Changes take up to 15 minutes."
+            }
+        } catch {
+            if (-not $BestEffort) { throw }
+            Write-Warning "Cost control setup skipped for $account; continuing lab deployment. $($_.Exception.Message)"
         }
-        Write-Host "Cost control verified: $account, USD 15 per project/month, Block at 100%, ends $($desired.properties.timePeriod.endDate). Changes take up to 15 minutes."
+        try {
+            Sync-LabCostTelemetry -AccountResourceId $account -ApplicationInsightsResourceId $ApplicationInsightsResourceId -BestEffort:$BestEffort
+        } catch {
+            if (-not $BestEffort) { throw }
+            Write-Warning "Cost telemetry setup skipped for $account; continuing lab deployment. $($_.Exception.Message)"
+        }
     }
 }
 

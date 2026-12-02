@@ -63,9 +63,14 @@ count chat completions without blocking them, and do not prevent project deletio
 Controls start on the creation day (UTC) and end **2027-12-03 00:00 UTC,
 exclusive**. Reruns preserve the original start and reset period, do not move the
 end date, and skip unchanged controls. Review/extend the end date before expiry;
-an expired control stops blocking. The main hook installs controls before
-data-plane provisioning, even when lab5 is skipped. Lab5 provisioning reconciles
-both accounts; standalone hosted deployment reconciles its target account.
+an expired control stops blocking. Cost setup runs inside Lab5 provisioning for
+both accounts, not in the main deployment hook. Skipping Lab5 skips this setup;
+standalone hosted deployment configures its target account.
+During either deployment, cost setup is **best effort**: no readback verification,
+account-update polling or HTTP retries; each cost HTTP request has a 15-second
+timeout. API failures warn and deployment continues, so budgets or telemetry may
+remain unconfigured. Existing settings are read only to avoid unnecessary writes
+and preserve budget dates. Budgets are submitted before telemetry account updates.
 To apply only the controls to an existing environment, supply one project ID
 from each bootcamp account (no agents are redeployed or invoked):
 
@@ -76,12 +81,13 @@ from each bootcamp account (no agents are redeployed or invoked):
 
 An organizer can explicitly pass `-EndDate "<future-UTC-date>"` to extend the
 controls. Deployment requires Owner/Contributor or equivalent Foundry account
-permissions and fails if the configuration cannot be saved and read back.
+permissions. The standalone cost-control script verifies the saved configuration
+and fails on errors; use it separately when verification is wanted.
 Controls are created sequentially because overlapping preview creates can
 return HTTP 409.
 
 Deployment also connects **cost usage telemetry** to the existing Application
-Insights resource in the same bootcamp resource group. Each account gets an
+Insights resource in the same bootcamp resource group. Each account gets a
 managed-identity `bootcamp-cost-telemetry` connection and the account setting
 `properties.costControlConnections.appInsightsConnectionId`. Project tracing
 connections alone do not configure this setting. The account managed identity
@@ -92,11 +98,11 @@ The AppInsights connection API requires `ProjectManagedIdentity` even for this
 **account-owned** connection; the generic `AAD` auth type is rejected. Account
 ownership is determined by `/accounts/<name>/connections/...`, not the auth type.
 The account setting is applied with a partial ARM PATCH using API
-`2026-11-15-preview`; deployment waits for the asynchronous account update and
-verifies the saved setting without replacing account networking or models.
+`2026-11-15-preview`, without replacing account networking or models. Only the
+standalone cost-control script waits for the asynchronous update and verifies it.
 If the group contains multiple Application Insights resources, explicitly pass
 `-ApplicationInsightsResourceId "<Application-Insights-ARM-ID>"` to the standalone
-cost-control script. Reruns verify the connection, setting and role.
+cost-control script.
 Deployment entry points reload their PowerShell helper module, so an older copy
 cached in an organizer's existing terminal cannot hide newly added commands.
 
