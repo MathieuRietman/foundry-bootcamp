@@ -28,8 +28,9 @@ does not isolate the effect of either one.
 - Your organizer provides the `lab5` project with `lab5-support-agent`,
   `lab5-support-agent-copilot` and `lab5-support-agent-hosted`, their saved
   versions, configured tools,
-  support knowledge through Foundry IQ / Azure AI Search, and seeded synthetic
-  support-call history. No earlier session or deployment is required.
+  support knowledge through Foundry IQ / Azure AI Search, and an MCP server
+  that simulates a call-record database backed by Azure Table Storage.
+  No earlier session or deployment is required.
 - The **lab 5 project endpoint**, participant tenant and subscription IDs
   from the organizer. Use the lab 5 project, not a different project's endpoint.
 - A browser and network access to Azure and [Foundry](https://ai.azure.com/).
@@ -49,7 +50,7 @@ does not isolate the effect of either one.
 | Already deployed by provisioning | You run and explore during the lab |
 |---|---|
 | Foundry project `lab5` with the support, Copilot and hosted agents | Generate traffic with the notebook, PowerShell script or local demo app |
-| Configured tools, support knowledge and synthetic support-call history | Follow conversations, inspect tool calls and compare answers |
+| Configured tools, support knowledge and an MCP server that simulates a call-record database backed by Azure Table Storage | Follow conversations, inspect tool calls and compare answers |
 | Evaluation dataset `lab5-support-golden-v2`, version `1` | Inspect the supplied policy, billing and export test cases |
 | Application Insights tracing and the support agent's continuous evaluation rule | Inspect traces, metrics, evaluation scores and costs |
 | Azure Policy assignments and the support guardrail | Test policy and PII boundaries and start a quality optimization |
