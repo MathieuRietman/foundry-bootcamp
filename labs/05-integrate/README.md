@@ -193,7 +193,7 @@ preview the request plan:
 ```powershell
 azd extension install microsoft.foundry
 azd auth login --tenant-id "<participant-tenant-id>" --use-device-code
-./generate-traffic.ps1 -DryRun
+./generate-traffic.ps1
 ```
 
 The dry run sends no requests. Run the workload once in follow-along step 1.
@@ -282,7 +282,7 @@ environment or API key is required.
    trace are the integration test. Each **Ask agent** generates paid traffic;
    this route does not automatically send the six-row dataset.
 
-## Follow-along (55-60 minutes, plus background job time)
+## Follow-along (45 minutes, plus background job time)
 
 ### 1. Generate traffic first (8 minutes)
 
