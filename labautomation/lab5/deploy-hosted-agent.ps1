@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HostedDeployment.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1') -Force
 if ($ProjectResourceId -notmatch '^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft.CognitiveServices/accounts/([^/]+)/projects/([^/]+)$') {
-    throw 'Supply the existing lab5 project ARM resource ID.'
+    throw 'Supply the existing Foundry project ARM resource ID.'
 }
 $config = @{
     AZURE_SUBSCRIPTION_ID = $Matches[1]; AZURE_RESOURCE_GROUP = $Matches[2]

@@ -66,10 +66,11 @@ Native ingestion, retrieval, skills and Function use incur Azure charges.
 
 PowerShell deploys `bootcamp-project-monthly-15usd` through the
 [Foundry ARM cost-control API](https://learn.microsoft.com/azure/foundry/how-to/create-cost-controls#create-cost-controls-programmatically),
-without Python or extra infrastructure. Each of the two bootcamp Foundry accounts
-gets one control with **USD 15 per project per month**, grouping by `project`,
-and **Block at 100%**. This gives every existing and future project its own $15
-budget, including both `bootcamp` projects, `lab4-dev`, `lab4-test` and `lab5`.
+without Python or extra infrastructure. Each Foundry account selected through
+the supplied project resource IDs gets one control with **USD 15 per project
+per month**, grouping by `project`, and **Block at 100%**. Every existing and
+future project on that account gets its own $15 budget; project names do not
+need to be listed.
 Account-level controls avoid the preview limitation where project-owned controls
 count chat completions without blocking them, and do not prevent project deletion.
 
@@ -77,19 +78,19 @@ Controls start on the creation day (UTC) and end **2027-12-03 00:00 UTC,
 exclusive**. Reruns preserve the original start and reset period, do not move the
 end date, and skip unchanged controls. Review/extend the end date before expiry;
 an expired control stops blocking. Cost setup runs inside Lab5 provisioning for
-both accounts, not in the main deployment hook. Skipping Lab5 skips this setup;
+its shared Foundry account, not in the main deployment hook. Skipping Lab5 skips this setup;
 standalone hosted deployment configures its target account.
 During either deployment, cost setup is **best effort**: no readback verification,
 account-update polling or HTTP retries; each cost HTTP request has a 15-second
 timeout. API failures warn and deployment continues, so budgets or telemetry may
 remain unconfigured. Existing settings are read only to avoid unnecessary writes
 and preserve budget dates. Budgets are submitted before telemetry account updates.
-To apply only the controls to an existing environment, supply one project ID
-from each bootcamp account (no agents are redeployed or invoked):
+To apply only the controls to an existing environment, supply any existing project
+ID on the target Foundry account (no agents are redeployed or invoked):
 
 ```powershell
 .\labautomation\lab5\deploy-cost-controls.ps1 -ProjectResourceId @(
-    "<primary-bootcamp-project-ARM-ID>", "<secondary-bootcamp-project-ARM-ID>")
+    "<existing-project-ARM-ID>")
 ```
 
 An organizer can explicitly pass `-EndDate "<future-UTC-date>"` to extend the
@@ -100,7 +101,7 @@ Controls are created sequentially because overlapping preview creates can
 return HTTP 409.
 
 Deployment also connects **cost usage telemetry** to the existing Application
-Insights resource in the same bootcamp resource group. Each account gets a
+Insights resource in the same resource group. Each selected account gets a
 managed-identity `bootcamp-cost-telemetry` connection and the account setting
 `properties.costControlConnections.appInsightsConnectionId`. Project tracing
 connections alone do not configure this setting. The account managed identity

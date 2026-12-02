@@ -8,6 +8,17 @@ BeforeAll {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $script:Lab5Root 'provision-lab5.ps1'), [ref]$tokens, [ref]$errors)
+    $initialization = [Collections.Generic.List[string]]::new()
+    foreach ($statement in $ast.EndBlock.Statements) {
+        if ($statement.Extent.Text -match '^\$context = Get-AzContext') {
+            $initialization.Add($statement.Extent.Text)
+        } elseif ($initialization.Count) {
+            if ($statement -is [Management.Automation.Language.TryStatementAst]) { break }
+            $initialization.Add($statement.Extent.Text)
+        }
+    }
+    $script:Lab5Initialization = [scriptblock]::Create($initialization -join "`n")
+    function Get-AzContext {}
     $functions = @($ast.EndBlock.Statements |
         Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] })
     $helperPath = Join-Path $TestDrive 'lab5-helper-functions.ps1'
@@ -18,6 +29,38 @@ BeforeAll {
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'support-toolbox.json') -Destination $TestDrive
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'azure.yaml') -Destination $TestDrive
     Copy-Item -LiteralPath (Join-Path $script:Lab5Root 'skills') -Destination $TestDrive -Recurse
+}
+
+Describe 'Lab5 deployment output wiring' {
+    It 'uses the supplied project for configuration and account-wide cost controls without old topology outputs' {
+        $SubscriptionId = 'sub'
+        $ResourceGroupName = 'participant'
+        $projectName = 'support-' + [guid]::NewGuid().ToString('N')
+        $Outputs = @{}
+        foreach ($name in @('Region', 'FoundryAccountName', 'StorageAccountResourceId', 'StorageAccountName',
+            'SearchEndpoint', 'Lab5FunctionAppResourceId', 'Lab5CallsMcpEndpoint', 'McpServerUrl',
+            'Lab5GuardrailResourceId', 'ChatDeploymentName', 'Lab5CopilotChatDeploymentName',
+            'JudgeDeploymentName', 'EmbeddingDeploymentName')) {
+            $Outputs[$name] = 'existing-resource'
+        }
+        $Outputs.Lab5ProjectResourceId = "/subscriptions/sub/resourceGroups/participant/providers/Microsoft.CognitiveServices/accounts/shared/projects/$projectName"
+        $Outputs.Lab5ProjectEndpoint = "https://foundry.example/api/projects/$projectName"
+        Mock Get-AzContext { @{ Tenant = @{ Id = 'tenant' } } }
+        Mock Assert-LabScope {}
+        Mock Assert-SupportGuardrail {}
+        Mock Sync-LabCostControls {}
+        Mock New-Item {}
+
+        . $script:Lab5Initialization
+
+        $config.AZURE_AI_PROJECT_NAME | Should -Be $projectName
+        $config.AZURE_AI_PROJECT_RESOURCE_ID | Should -Be $Outputs.Lab5ProjectResourceId
+        Should -Invoke Sync-LabCostControls -Times 1 -Exactly -ParameterFilter {
+            @($ProjectResourceId).Count -eq 1 -and $ProjectResourceId -eq $Outputs.Lab5ProjectResourceId -and $BestEffort
+        }
+        $work | Should -Not -BeNullOrEmpty
+        Should -Invoke New-Item -Times 1 -Exactly -ParameterFilter { $ItemType -eq 'Directory' -and $Path -eq $work }
+    }
 }
 
 Describe 'Fail-closed guardrail attachment' {
@@ -382,7 +425,7 @@ Describe 'Copilot preview activation' {
         $script:Config = @{}
         foreach ($name in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP',
             'AZURE_LOCATION', 'AZURE_AI_PROJECT_ENDPOINT', 'AZURE_AI_PROJECT_RESOURCE_ID',
-            'AZURE_AI_ACCOUNT_NAME', 'MODEL_DEPLOYMENT_NAME', 'COPILOT_MODEL_DEPLOYMENT_NAME', 'KNOWLEDGE_BASE_MCP_ENDPOINT',
+            'AZURE_AI_ACCOUNT_NAME', 'AZURE_AI_PROJECT_NAME', 'MODEL_DEPLOYMENT_NAME', 'COPILOT_MODEL_DEPLOYMENT_NAME', 'KNOWLEDGE_BASE_MCP_ENDPOINT',
             'SUPPORT_CALLS_MCP_ENDPOINT',
             'CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID')) {
             $script:Config[$name] = 'test-value'
@@ -416,6 +459,10 @@ Describe 'Copilot preview activation' {
         Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
             $Arguments[0] -eq 'env' -and $Arguments[1] -eq 'set' -and
             $Arguments[2] -eq 'FOUNDRY_PROJECT_ENDPOINT' -and $Arguments[3] -eq $script:Config.AZURE_AI_PROJECT_ENDPOINT
+        }
+        Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'env' -and $Arguments[1] -eq 'set' -and
+            $Arguments[2] -eq 'AZURE_AI_PROJECT_NAME' -and $Arguments[3] -eq $script:Config.AZURE_AI_PROJECT_NAME
         }
         $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS | Should -Be 'original-value'
     }
