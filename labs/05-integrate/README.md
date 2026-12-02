@@ -41,7 +41,7 @@ does not isolate the effect of either one.
     The notebook also needs [VS Code](https://code.visualstudio.com/) and its
     **Python** and **Jupyter** extensions. The PowerShell alternative does not
     need Python or Jupyter.
-  - For the PowerShell alternative:
+  - For deployment action and agent run via script:
     [Azure Developer CLI (azd) 1.38+](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
     with the `microsoft.foundry` extension.
 
