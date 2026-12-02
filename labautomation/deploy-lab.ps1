@@ -290,7 +290,9 @@ if ($enableLab5) {
         -Outputs $lab5Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
     if ($lab5Values -isnot [hashtable]) { throw 'Lab5 provisioning returned no verified outputs. No credentials were published.' }
     foreach ($key in @('Lab5SupportAgentName', 'Lab5SupportAgentVersion', 'Lab5CopilotAgentName',
-        'Lab5CopilotAgentVersion', 'Lab5CopilotChatDeploymentName', 'Lab5ToolboxName', 'Lab5ToolboxVersion',
+        'Lab5CopilotAgentVersion', 'Lab5CopilotChatDeploymentName',
+        'Lab5HostedAgentName', 'Lab5HostedAgentVersion', 'Lab5HostedToolboxMcpEndpoint',
+        'Lab5ToolboxName', 'Lab5ToolboxVersion',
         'Lab5ToolboxMcpEndpoint', 'Lab5KbIndexName', 'Lab5PolicyIndexName',
         'Lab5FunctionAppName', 'Lab5KnowledgeMcpEndpoint', 'Lab5CallsMcpEndpoint',
         'Lab5SupportEvaluationId', 'Lab5SupportEvaluationRuleId',

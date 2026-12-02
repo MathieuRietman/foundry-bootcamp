@@ -15,7 +15,8 @@ It adds project `lab5` to Sir Prompts-a-Lot, `lab5-support-agent` and
 `lab5-support-agent-copilot`, three version-pinned service-desk skills, and
 `lab5-support-calls-<suffix>` on Python 3.13 Flex Consumption. It reuses the
 existing Storage, Search and monitoring. It adds `bootcamp-chat-test`, OpenAI
-`gpt-6.1-terra` version `2026-10-26`, only for `lab5-support-agent-copilot`.
+`gpt-6.1-terra` version `2026-10-26`, shared by the managed and hosted Copilot
+agents at 50K tokens/minute to accommodate multi-tool turns.
 The standard support agent stays on `bootcamp-chat`; no extra account is
 created. Register `Microsoft.Web`, provide authenticated Azure CLI, and check
 regional Flex quota before allocation. The MicroHack runner image has no azd, so
@@ -47,6 +48,68 @@ agent/skill versions and Function packages.
 New skill content requires an explicitly reviewed new version, not replacing v1.
 Read tools need no approval; create/update/delete always need approval.
 Native ingestion, retrieval, skills and Function use incur Azure charges.
+
+### Lab5 hosted Copilot SDK demo
+
+The hook also deploys **`lab5-support-agent-hosted`**, a separate Python
+GitHub Copilot SDK agent. The existing managed Copilot agent is unchanged.
+`lab5/hosted-agent/main.py` runs the SDK harness; `toolbox.py` handles Foundry
+MCP and single-use write approvals. Packaging copies the existing
+`support-agent-copilot.json` and the three reviewed skill folders, so instructions,
+model selection, tool allowlists and approval rules have one source of truth.
+
+The additional deployed item is **`lab5-hosted-support-tools`**, a Foundry
+toolbox containing the same support-call and knowledge MCP connections plus
+Code Interpreter. Connection credentials stay in Foundry. Both the hosted agent
+and toolbox use the existing `customer-support-guardrail`; model requests also
+carry its `x-policy-id`. Code deployment uses Foundry's remote Python build:
+**no Docker, ACR, separate Container App, or GitHub token/license is required**
+for this Azure-model/BYOK demo. The SDK downloads its pinned Copilot runtime on
+first use, requiring outbound HTTPS to GitHub releases. Hosted compute, model
+calls, retrieval and Code Interpreter incur charges. Deployment grants the hosted
+runtime identity Foundry User on **lab5 only**, plus Monitoring Metrics Publisher
+on its existing Application Insights resource. The deployer therefore needs
+permission to create those role assignments. No account-wide runtime role is added.
+
+To add just this demo to an already provisioned environment, authenticate Azure
+PowerShell and azd to that environment, select its subscription, then run:
+
+```powershell
+.\labautomation\lab5\deploy-hosted-agent.ps1 -ProjectResourceId "<lab5-project-ARM-ID>"
+```
+
+The script discovers the existing Copilot agent's model and MCP endpoints.
+It does not rebuild the rest of the lab or send test traffic. Reruns keep an
+active hosted baseline; pass `-Force` to deploy reviewed code/config changes.
+The main provisioning hook also performs no hosted-agent smoke invocations.
+
+The hosted demo uses the **Invocations** protocol, not the managed agent's
+Responses endpoint. In the Foundry Invocations playground, enter a plain-text
+prompt; JSON `{"input":"..."}` is also accepted. Keep
+the same `agent_session_id` for follow-up turns. The JSON result contains
+`output`, `tools_called`, and `approval_required`. A proposed write has **not**
+executed. Display its exact name and arguments to the operator, then send a
+separate request in that session:
+
+```json
+{"approval":{"id":"<returned-approval-id>","approve":true}}
+```
+
+Use `false` to reject it. Natural-language approval is deliberately insufficient.
+Approvals cannot change the proposed arguments, cannot cross sessions, and are
+consumed before dispatch to avoid replaying an uncertain write. This is a demo:
+conversation and pending-approval state are in memory and disappear on restart.
+There is no UI approval card or durable multi-replica session store; use an
+Invocations-aware client rather than the standard lab5 Responses demo app.
+Built-in shell, file-write and network tools are disabled; calculations run in
+Foundry Code Interpreter, not on the hosted agent's machine.
+
+For local development, set `AZURE_AI_PROJECT_ENDPOINT`,
+`AZURE_AI_MODEL_DEPLOYMENT_NAME`, `TOOLBOX_ENDPOINT` and
+`SUPPORT_GUARDRAIL_NAME=customer-support-guardrail`, authenticate to the target
+tenant, then run `main.py` with the dependencies in `requirements.txt`.
+If another Copilot CLI has injected `COPILOT_CLI_PATH`, remove that process
+override so this SDK uses its compatible pinned runtime.
 
 Set `BOOTCAMP_SKIP_LAB5=true` only for a deliberate core-only deployment.
 This skips lab5 provisioning; it does not delete existing lab5 resources.
@@ -138,7 +201,8 @@ are never replaced.
 
 Both lab5 agents attach two MCP services directly, in order: `support-calls`
 through `lab5-support-calls`, then `knowledge-base` through
-`lab5-support-knowledge`. No support toolbox is created or attached.
+`lab5-support-knowledge`. Neither attaches a support toolbox; the hosted SDK
+demo uses its own separate toolbox, described above.
 Code Interpreter remains a separate arithmetic tool. Read tools require no
 approval; call creation, updates and deletion retain mandatory approval.
 The clock connection remains available but is not attached to either agent.

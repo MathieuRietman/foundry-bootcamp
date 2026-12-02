@@ -346,6 +346,8 @@ $global:Lab5ProvisionCount++
 @{
     Lab5SupportAgentName = 'lab5-support-agent'; Lab5SupportAgentVersion = '1'
     Lab5CopilotAgentName = 'lab5-support-agent-copilot'; Lab5CopilotAgentVersion = '1'
+    Lab5HostedAgentName = 'lab5-support-agent-hosted'; Lab5HostedAgentVersion = '1'
+    Lab5HostedToolboxMcpEndpoint = 'https://hosted-tools.example/mcp'
     Lab5CopilotChatDeploymentName = $Outputs.Lab5CopilotChatDeploymentName
     Lab5ToolboxName = 'support-toolbox'; Lab5ToolboxVersion = '1'
     Lab5ToolboxMcpEndpoint = 'https://toolbox.example/mcp'
@@ -1664,7 +1666,7 @@ $global:Lab4ProvisionInputs += $Outputs
         $copilot.name | Should -Match "'bootcamp-chat-test'"
         $copilot.properties.model.version | Should -Be '2026-10-26'
         $copilot.sku.name | Should -Be 'GlobalStandard'
-        $copilot.sku.capacity | Should -Be 10
+        $copilot.sku.capacity | Should -Be 50
         $arm.outputs.Lab5CopilotChatDeploymentName.value | Should -Be "[if(parameters('enableLab5'), 'bootcamp-chat-test', '')]"
         foreach ($model in $models) {
             $model.properties.model.format | Should -Be 'OpenAI'

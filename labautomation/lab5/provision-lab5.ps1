@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1')
 Import-Module (Join-Path $PSScriptRoot 'KnowledgeDeployment.psm1')
 Import-Module (Join-Path $PSScriptRoot 'McpDeployment.psm1')
+Import-Module (Join-Path $PSScriptRoot 'HostedDeployment.psm1')
 . (Join-Path $PSScriptRoot '..\provisioning-http.ps1')
 
 function Get-AgentDefinition([hashtable]$Config, [string]$File) {
@@ -437,6 +438,7 @@ try {
         throw 'Published support-agent definition differs.'
     }
     $copilot = Deploy-Copilot $config
+    $hostedValues = Deploy-HostedCopilot $config
     $evaluationValues = Sync-Lab5Evaluations $config
     $result = @{
         Lab5ProjectEndpoint = $Outputs.Lab5ProjectEndpoint
@@ -453,6 +455,7 @@ try {
     }
     foreach ($name in $evaluationValues.Keys) { $result[$name] = $evaluationValues[$name] }
     foreach ($name in $toolboxValues.Keys) { $result[$name] = $toolboxValues[$name] }
+    foreach ($name in $hostedValues.Keys) { $result[$name] = $hostedValues[$name] }
     return $result
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force

@@ -212,7 +212,7 @@ resource lab5CopilotChat 'Microsoft.CognitiveServices/accounts/deployments@2025-
   name: 'bootcamp-chat-test'
   sku: {
     name: 'GlobalStandard'
-    capacity: 10
+    capacity: 50
   }
   properties: {
     model: {
