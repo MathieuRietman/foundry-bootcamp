@@ -32,19 +32,17 @@ does not isolate the effect of either one.
   support-call history. No earlier session or deployment is required.
 - The **lab 5 project endpoint**, participant tenant and subscription IDs
   from the organizer. Use the lab 5 project, not a different project's endpoint.
-- PowerShell 7, [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli),
-  a browser and network access to Azure and [Foundry](https://ai.azure.com/).
-- For the notebook or local demo app: [Python 3.12+](https://www.python.org/downloads/)
-  and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-  The notebook also needs [VS Code](https://code.visualstudio.com/) and its
-  **Python** and **Jupyter** extensions. The PowerShell alternative does not
-  need Python or Jupyter.
-- For the PowerShell alternative:
-  [Azure Developer CLI (azd) 1.38+](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
-  with the `microsoft.foundry` extension.
-- Organizer-provided access to invoke agents and read monitoring data. Viewing
-  subscription costs also requires Cost Management read access; Foundry access
-  alone is insufficient. Ask the organizer if a view is unavailable.
+- A browser and network access to Azure and [Foundry](https://ai.azure.com/).
+- If you do **not** use **GitHub Codespaces** or the **Dev Container**, install:
+  - PowerShell 7 and [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli).
+  - For the notebook or local demo app: [Python 3.12+](https://www.python.org/downloads/)
+    and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+    The notebook also needs [VS Code](https://code.visualstudio.com/) and its
+    **Python** and **Jupyter** extensions. The PowerShell alternative does not
+    need Python or Jupyter.
+  - For the PowerShell alternative:
+    [Azure Developer CLI (azd) 1.38+](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
+    with the `microsoft.foundry` extension.
 
 ### Already deployed versus what you do
 
