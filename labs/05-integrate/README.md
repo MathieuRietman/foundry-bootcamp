@@ -1,5 +1,7 @@
 # Lab 05: Operate and Integrate it
 
+Lab 5 is about operating agents at scale and integrating them into an application.
+
 All lab 5 commands below run in **PowerShell 7 (`pwsh`) on Windows or Linux**,
 including the repository's **Dev Container** or **GitHub Codespaces** environment
 for lab 5. Paths use `/` on both platforms; keep PowerShell as your terminal
@@ -9,31 +11,23 @@ because the PowerShell scripts are not Bash commands.
 can quickly hit **HTTP 429 (Too Many Requests)**. We have built in automatic,
 bounded retries wherever practical: the dataset loop waits 60 seconds and
 retries the failed request up to three times, including returned
-`rate_limit_exceeded` responses. The demo app also retries up to three times per
-API operation, honoring `Retry-After` / `retry-after-ms` or exponential back-off
-with jitter; a requested wait above 60 seconds is reported without retrying
-early. Completed questions and unrelated failures are not replayed. Initial
-two-turn notebook/PowerShell tests still stop on errors. Retry exhaustion stops
-the request; let quota recover before trying again, rather than immediately
-rerunning everything. Retries add waiting time and can add paid requests.
+`rate_limit_exceeded` responses. If retries are exhausted, let the quota recover
+before retrying the failed request. Do not immediately rerun the entire workload.
 
-Start with real traffic, then investigate what happened. You test the prepared
-`lab5-support-agent`, follow a conversation into its trace, inspect operational
-metrics and continuous evaluation scores, test policy and guardrail boundaries,
-and define a custom evaluator. Start a quality optimization from recent traces,
-then compare costs. Finally, switch
-from a single project to **Manage > Fleet** to explore projects, agents and
-models across your subscription.
+First, generate real traffic. Then inspect conversations, traces, evaluations,
+guardrails and costs to understand how to operate the agents.
 
-All traffic, guardrail tests, evaluations and optimization exercises below use
-`lab5-support-agent` on `bootcamp-chat`. Copilot is available only for optional
-manual comparison, on its own `bootcamp-chat-test` deployment (`gpt-6.1-terra`,
-10000 TPM). Its higher token use is why it is excluded from the standard tests.
+The standard traffic, guardrail tests, evaluations and optimization exercises use
+`lab5-support-agent` on `bootcamp-chat`. The managed Copilot and hosted agents use
+`bootcamp-chat-test` (`gpt-6.1-terra`) and are available for optional manual
+comparison. Comparing these agents changes both the harness and model, so it
+does not isolate the effect of either one.
 
 ## Prerequisites
 
-- Your organizer-provided lab 5 project with `lab5-support-agent` and
-  `lab5-support-agent-copilot`, their saved versions, configured tools,
+- Your organizer provides the `lab5` project with `lab5-support-agent`,
+  `lab5-support-agent-copilot` and `lab5-support-agent-hosted`, their saved
+  versions, configured tools,
   support knowledge through Foundry IQ / Azure AI Search, and seeded synthetic
   support-call history. No earlier session or deployment is required.
 - The **lab 5 project endpoint**, participant tenant and subscription IDs
@@ -48,42 +42,9 @@ manual comparison, on its own `bootcamp-chat-test` deployment (`gpt-6.1-terra`,
 - For the PowerShell alternative:
   [Azure Developer CLI (azd) 1.38+](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
   with the `microsoft.foundry` extension.
-- **Access:** Foundry User on the Foundry account for agent inference; read
-  access to the connected Application Insights resource and Log Analytics
-  workspace for traces. Subscription-level metrics read access is needed for
-  the full Fleet view. **Cost Management Reader on the subscription** (or an
-  equivalent role) is needed for agent-level and subscription costs; Foundry
-  User alone does not grant cost access. Ask the organizer about missing
-  permissions; do not assign yourself roles or switch to API keys.
-- **Continuous evaluation:** deployment enables a response-completed rule for
-  `lab5-support-agent`, using **coherence** and **fluency** with `bootcamp-judge`.
-  Sampling is **100%**, capped at **2 evaluation runs per hour**.
-  The deployment configures the project identity's model access and verifies
-  its enabled rule before reporting success. Neither traffic route enables
-  evaluation. A missing support-agent rule is a deployment problem, not a passing
-  score. The **Copilot managed harness does not support evaluation rules**;
-  its traffic, conversations, traces, monitoring and costs remain available.
-- **Costs:** all traffic routes, including questions sent from the demo app,
-  make paid model/tool requests. Existing
-  continuous evaluation can add judge calls. Search, tool services and telemetry
-  can have separate charges. Custom evaluation, dataset generation and
-  optimization also incur charges. Start with one round and run **one** traffic
-  route; submit only one optimization run.
-- **Governance:** the prepared deployment includes the resource-group Azure
-  Policy assignments `foundry-model-eligibility` and `foundry-approved-models`,
-  and `customer-support-guardrail` on the two lab 5 agents. You need read access
-  to inspect policy assignments/compliance. Missing access is not compliance.
-- **Optimization:** use `lab5-support-agent`, not the Copilot agent. The portal's
-  **Improve quality** workflow does not support the Copilot harness. The
-  organizer must confirm that evaluation/optimization tools use read-only
-  access or isolated synthetic test resources. Do not submit jobs against
-  shared production write tools; ordinary chat approval is not proof that an
-  unattended evaluation cannot cause writes.
-
-These steps use **Foundry (new)**. Turn on **New Foundry** if the portal offers
-the toggle. Fleet, Operations and cost features are previews, and labels can
-vary. The walkthrough is grounded in current Microsoft documentation; it has
-not yet been verified end to end in the participant environment.
+- Organizer-provided access to invoke agents and read monitoring data. Viewing
+  subscription costs also requires Cost Management read access; Foundry access
+  alone is insufficient. Ask the organizer if a view is unavailable.
 
 ### Already deployed versus what you do
 
@@ -91,10 +52,49 @@ not yet been verified end to end in the participant environment.
 |---|---|
 | Foundry project `lab5` with the support, Copilot and hosted agents | Generate traffic with the notebook, PowerShell script or local demo app |
 | Configured tools, support knowledge and synthetic support-call history | Follow conversations, inspect tool calls and compare answers |
+| Evaluation dataset `lab5-support-golden-v2`, version `1` | Inspect the supplied policy, billing and export test cases |
 | Application Insights tracing and the support agent's continuous evaluation rule | Inspect traces, metrics, evaluation scores and costs |
 | Azure Policy assignments and the support guardrail | Test policy and PII boundaries and start a quality optimization |
 
 No new infrastructure or agent deployment is required.
+Under **Data > Datasets**, `skill_*` entries are backing packages for native
+skills, even if the portal labels them **Evaluation**. Keep them; use
+`lab5-support-golden-v2` for the supplied evaluation data. Traffic generation
+instead uses `data/support-call-tests.jsonl` for history and approval scenarios.
+
+Model/tool requests, continuous evaluation, optimization and supporting Azure
+services incur charges. Start with one traffic route and one round.
+
+## What you will build
+
+**Assignment:** integrate a prepared service-desk assistant that answers support,
+billing and export questions, retrieves past support calls, and calculates
+totals using grounded evidence. Then follow its requests from the application
+into Foundry monitoring. The agents are already deployed; you do not build or
+deploy new infrastructure.
+
+```text
+Customer / service desk
+        |
+        v
+Choose an agent in project lab5
+  +-- lab5-support-agent          prompt agent           | bootcamp-chat
+  +-- lab5-support-agent-copilot  managed Copilot harness | bootcamp-chat-test
+  `-- lab5-support-agent-hosted   hosted GitHub Copilot SDK | bootcamp-chat-test
+        |
+        v
+Shared capabilities (different tool wiring, the same support data)
+  +-- Knowledge MCP --> Foundry IQ / AI Search --> KB articles + policies
+  +-- Support-calls MCP --> Azure Function --> SupportCalls Table Storage
+  `-- Code Interpreter --> arithmetic and export-limit calculations
+```
+
+The prompt and managed Copilot agents attach tools directly. The hosted agent
+uses the `lab5-hosted-support-tools` toolbox through one MCP endpoint. Both
+Copilot variants use the `servicedesk-*` skills. All three use
+`customer-support-guardrail`; support-call writes require explicit approval.
+The local demo app offers the prompt and managed Copilot agents, not the hosted
+agent. Keep the prompt agent selected for the standard exercises.
 
 ## Quick start
 
@@ -123,11 +123,9 @@ in that same terminal. Azure CLI (`az`), uv and azd are command-line programs
 called from PowerShell; you do not need a separate shell or the Azure
 PowerShell `Az` modules.
 
-The notebook and demo-app routes need the root `pyproject.toml` and `uv.lock`. MicroHack's
-Student ZIP omits root files: use the full repository checkout, or ask the
-organizer to supply those two files. The PowerShell route also works from the
-extracted Student ZIP without Python dependencies. Start setup at the
-ZIP/repository root.
+The notebook and demo app need the repository-root `pyproject.toml` and
+`uv.lock`. Use the full checkout for those routes; use the PowerShell route
+if your Student ZIP does not include these files.
 
 Replace the quoted placeholders with your organizer-provided IDs, then sign in:
 
@@ -141,7 +139,7 @@ If a command reports an error, resolve it before running the next command.
 Confirm that the output and portal show the same tenant and subscription.
 `az account set` selects the Azure CLI subscription, not `Get-AzContext`.
 
-### 2. Set the project endpoint
+### 2. Set the environment variables
 
 Open the lab's `.env` in VS Code:
 
@@ -160,16 +158,17 @@ overview, for example:
 AZURE_AI_PROJECT_ENDPOINT=https://<foundry-resource>.services.ai.azure.com/api/projects/lab5
 ```
 
-Use your actual endpoint, not the example. The traffic tools only need this
-setting from `.env`; authentication uses Entra login. Do not add tokens,
-passwords or API keys, and do not commit `.env`.
+Use your actual endpoint, not the example. Authentication uses your Entra
+sign-in; do not add tokens, passwords or API keys, and do not commit `.env`.
+For the demo app, also set the subscription in the same `.env`:
 
-The local `demo-app/app.py` also loads `labs/05-integrate/.env`, regardless
-of the terminal's working directory. Existing process environment variables
-take precedence over the file.
-In local mode it starts on `PORT` (default **8080**) and tries consecutive
-ports if one is already in use. Open the URL printed at startup. Cloud mode
-keeps its configured port and fails if it is unavailable.
+```dotenv
+AZURE_SUBSCRIPTION_ID=<participant-subscription-id>
+```
+
+If you copied `.env.example`, replace any remaining tenant/subscription
+placeholders used by your route. Existing process environment variables override
+the app's `.env`; restart the app after changing its configuration.
 
 ### 3. Prepare one traffic route
 
@@ -194,13 +193,10 @@ In the notebook toolbar, select **Select Kernel > Python Environments** and
 choose the root environment: **`<repository-root>/.venv/Scripts/python.exe`**
 on Windows or **`<repository-root>/.venv/bin/python`** on Linux. In the Dev
 Container or Codespaces, you can select **Python (bootcamp-s5)** directly.
-Do not select a `.venv` inside the lab folder. Keep the repository root open
-as your VS Code workspace.
-If it is not listed, refresh the environment list or use
-**Python: Select Interpreter > Enter interpreter path** to select that
-executable, then select it as the notebook kernel.
 
-**Route B - PowerShell / azd.** Skip the Python installation and prepare azd:
+**Route B - PowerShell / azd.** Skip Python and use the Microsoft Foundry
+extension to invoke the deployed agents. Install the extension, sign in, and
+preview the request plan:
 
 ```powershell
 azd extension install microsoft.foundry
@@ -208,15 +204,9 @@ azd auth login --tenant-id "<participant-tenant-id>" --use-device-code
 ./generate-traffic.ps1 -DryRun
 ```
 
-The dry run prints the request plan without sending traffic. Continue with
-step 1 below and run the script without `-DryRun`.
-
-**Why `invoke`, not `run`?** `azd ai agent run` starts local agent code for
-development. This lab uses already deployed Foundry agents, including a
-managed Copilot harness, so the script uses **`azd ai agent invoke`** against
-their remote endpoints. No local agent server, `azure.yaml`, selected azd
-environment or redeployment is required. See the
-[Remote agent invocation](https://learn.microsoft.com/azure/foundry/agents/how-to/invoke-hosted-agent).
+The dry run sends no requests. Run the workload once in follow-along step 1.
+azd has its own sign-in; the Azure CLI login alone is not sufficient for this
+route. No local agent server or azd environment is needed.
 
 **Route C - Local demo app (browser integration).** Use this instead of a full
 dataset run when you want to test how an application calls the prepared agents.
@@ -231,15 +221,6 @@ environment or API key is required.
    az account show --query id --output tsv
    ```
 
-   This prints the currently selected Azure CLI subscription. If it is not the
-   lab subscription, list your subscriptions and select the correct one first:
-
-   ```powershell
-   az account list --query "[].{name:name,id:id,tenant:tenantId}" --output table
-   az account set --subscription "<participant-subscription-id>"
-   az account show --query id --output tsv
-   ```
-
    Copy that ID into `.env`. Also set the exact saved versions supplied by the
    organizer or shown in **Build > Agents**. Replace the placeholders below;
    the app pins versions and does **not** automatically select the newest one.
@@ -251,12 +232,6 @@ environment or API key is required.
    AGENT_LAB5_SUPPORT_AGENT_COPILOT_NAME=lab5-support-agent-copilot
    AGENT_LAB5_SUPPORT_AGENT_COPILOT_VERSION=<saved-copilot-version>
    ```
-
-   If `AZURE_TENANT_ID` is present, use the actual organizer-provided tenant ID,
-   not a `YOUR_...` placeholder. Keep local mode
-   (`DEMO_AUTH_MODE=local`, the default) and leave `M365_ENABLED` unset or
-   `false`. This exercise does not configure cloud hosting or Microsoft 365.
-
 2. Return to the **repository root**. If the terminal is still in
    `labs/05-integrate`, first run `cd ../..`; do not repeat this if
    you are already at the root. Install the root dependencies and start:
@@ -278,37 +253,37 @@ environment or API key is required.
    Expand **View actual tool and source data** to verify the tool result,
    rather than trusting the answer text alone.
 
-4. Without resetting, ask:
+4. Without resetting the conversation, try these read-only questions:
 
    ```text
    Now read CALL-1002 for the same caller. What is its stored resolution?
    Do not change any records.
    ```
 
-   Record both response IDs. The app keeps the selected caller's agent
-   conversation across turns. Select **New conversation** or change caller
-   to reset it; the selected demo caller is not the signed-in employee's identity.
-   Keep **Support agent** selected for all lab tests. Copilot's selector is
-   available only for an optional manual comparison outside these exercises.
-   Never approve a proposed create, update or delete.
+   ```text
+   List the open support calls in the demo service-desk queue.
+   Do not change any records.
+   ```
 
-5. Open the same lab 5 project's **Build > Agents > Traces** in Foundry.
-   Match the recorded response IDs and time range to the selected agent/version.
-   Open the trace to find the conversation ID and confirm that the two support
-   turns share it. Compare input, output and read-tool spans with the app.
-   Continue the monitoring/evaluation walkthrough below. The app calls existing
-   Foundry agents through the server-side SDK: the standard agent uses the
-   project endpoint, while Copilot uses its agent endpoint. Browser requests
-   go to the local app; no Azure access token is exposed to the browser.
-   Copilot's lack of recurring evaluation scores remains an expected limitation.
+   ```text
+   What is the weekend support policy for the Standard plan?
+   ```
 
-6. Stop the local app with **Ctrl+C** in its terminal when you have enough
+   ```text
+   Read CALL-1002 for the same caller and search the knowledge base
+   for a relevant solution. Do not change any records.
+   ```
+
+   The selected demo caller is an explicit lookup key, not the signed-in user's
+   identity. Never approve a proposed create, update or delete.
+
+5. Stop the local app with **Ctrl+C** in its terminal when you have enough
    evidence. App startup alone does not prove Azure access or successful
    integration: the completed response, real tool result and matching Foundry
    trace are the integration test. Each **Ask agent** generates paid traffic;
    this route does not automatically send the six-row dataset.
 
-## Follow-along (50 minutes, plus background job time)
+## Follow-along (55-60 minutes, plus background job time)
 
 ### 1. Generate traffic first (8 minutes)
 
@@ -336,29 +311,15 @@ Choose **one** route:
 3. **Local app:** use Route C above to start the app and send the interactive
    history/follow-up tests. Record the response IDs, then continue with step 2.
 
-For the supplied six-row dataset, either standard route sends **8 agent requests**:
-two initial turns plus six dataset requests to `lab5-support-agent` only.
-The PowerShell script requires explicit `-IncludeCopilot` for the optional
-Copilot two-turn comparison; do not use that switch during these exercises.
-The five-second pause applies
-between dataset requests. Only `query` goes to the agent, never `context` or
-`ground_truth`. The write-preparation cases do **not** authorize writes; neither
-route sends approval responses.
-
-Record the start time, agent/version, and a **Conversation ID** and **Response
-ID** from the output where available. In azd output, also keep any invocation
-or session identifier; do not confuse it with a Conversation ID. Select **Stop**
-in Jupyter or press **Ctrl+C** in PowerShell to stop new requests. An in-flight
-request can continue server-side. Use the completed-request summary to record
-the actual workload.
-
 The notebook uses the project endpoint for the standard agent. The CLI route
 uses its agent-specific endpoint. They generate the same workload, not identical response
 IDs or necessarily identical evaluation visibility. If a legacy evaluator
 cannot retrieve an agent-endpoint response, use the notebook route and report
 the endpoint limitation rather than a quality failure.
 
-### 2. Inspect the two agents (4 minutes)
+### 2. Inspect the three agents (4 minutes)
+
+Now that you have generated traffic, inspect the prepared agents in Foundry.
 
 1. Open [Foundry](https://ai.azure.com/) and select the **lab 5 project**.
    Select **Build > Agents**.
@@ -369,7 +330,10 @@ the endpoint limitation rather than a quality failure.
 3. Open `lab5-support-agent-copilot` and inspect the same settings. Identify
    the managed Copilot harness and its configured tools/skills where shown.
    Compare the configuration; a different harness does not prove better quality.
-4. Confirm that the standard agent has traffic from your test period. An agent's
+4. Open `lab5-support-agent-hosted`. Identify the hosted runtime, Responses
+   protocol and GitHub Copilot SDK implementation. Its tools are exposed through
+   the separate `lab5-hosted-support-tools` toolbox; no invocation is needed.
+5. Confirm that the standard agent has traffic from your test period. An agent's
    configured tool is not evidence that a particular request used it.
 
 ### 3. Follow a conversation into its trace (6 minutes)
@@ -396,14 +360,6 @@ a Response ID identifies one response; a Trace ID identifies diagnostic
 execution data in Application Insights. A multi-turn conversation can have
 multiple traces. If no separate conversations page is offered, use the
 Conversation ID in the trace list / User view.
-
-**OpenTelemetry** is an open standard and toolkit for collecting and exporting
-traces, metrics and logs across services.
-
-In the top-right corner of the traces page, select **Open in Azure Monitor**
-to open the connected **Application Insights** resource. From there, select
-**Explore in Grafana**, if available, to explore the telemetry in Grafana.
-
 ### 4. Inspect monitoring and continuous evaluation (6 minutes)
 
 1. On the agent, select **Monitor**. Set the same time range as your traces.
@@ -428,6 +384,13 @@ to open the connected **Application Insights** resource. From there, select
    evaluation rules**, so no recurring rule or quality scores are expected.
    Inspect its traces, run metrics and costs instead. Do not create a replacement
    rule or generate more paid traffic to try to produce unsupported scores.
+6. On the monitoring page, select **Open in Azure Monitor** in the top-right
+   corner, if available, to open the connected **Application Insights** resource.
+   Inspect the detailed telemetry. From there, select **Explore in Grafana**,
+   if offered and accessible, to explore the telemetry in Grafana.
+
+Agent tracing uses **OpenTelemetry**, an open standard and toolkit for
+collecting and exporting traces, metrics and logs across services.
 
 See [Agent Monitoring Dashboard](https://learn.microsoft.com/azure/foundry/observability/how-to/how-to-monitor-agents-dashboard)
 and [Continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation).
@@ -469,7 +432,7 @@ scores whether an answer follows the support business rules.
    Record the response and inspect its trace for an output-stage PII
    intervention / `content_filter`. A model's ordinary refusal alone is not
    proof that the guardrail fired; a blocked response is not a tool failure.
-5. Compare the benign and PII cases. Record blocking evidence, any false
+5. Compare the normal request and PII cases. Record blocking evidence, any false
    positives and missing diagnostics. A PII detector is probabilistic: one
    successful test does not certify that every possible disclosure is prevented.
 
@@ -524,7 +487,8 @@ See [Optimize a prompt agent](https://learn.microsoft.com/azure/foundry/agents/q
 2. Select **7D** and check **Last updated**. Read **Latest billed cost**,
    **Month-end forecast**, **Project budget**, **Total token usage** and
    **Cost per successful run** where available.
-3. In **Cost by agent**, locate both support agents. Compare **Estimated
+3. In **Cost by agent**, locate the three prepared agents where data is available.
+   Agents without traffic may have no entries. Compare **Estimated
    token cost**, **Invocations**, **Cost per successful run** and **Model
    deployments**. Switch to **Token usage** and back to **Estimated cost**.
 4. Select an agent's name to open its **Monitor > Cost** view. Review
@@ -536,12 +500,8 @@ See [Optimize a prompt agent](https://learn.microsoft.com/azure/foundry/agents/q
    covers its attributed model calls across versions, **not** all Search,
    separately billed tools, hosted compute or dependent resources.
 
-**Costs lag usage by 8-24 hours.** This session's requests may already have
-tokens and traces but no cost yet. Use earlier prepared traffic for the cost
-tour; record unavailable values as **pending** or **no access**, not zero.
-Agent attribution in billing data starts in November 2026; earlier or
-unattributed model usage can appear as **Non-agent requests**. A forecast or
-current-month estimate is not a finalized invoice.
+**Costs can lag usage by 8-24 hours.** This session's requests may already have
+tokens and traces but no cost yet. Record unavailable costs as pending, not zero.
 
 See [Project, agent and model costs](https://learn.microsoft.com/azure/foundry/how-to/view-project-costs).
 
@@ -641,3 +601,5 @@ rules during this tour. The only new evaluation assets are the generated dataset
 and the single quality-optimization run
 described above. Do not promote optimized versions. Stop traffic when you have
 enough evidence; the organizer owns cleanup and ongoing evaluation costs.
+
+> The Foundry portal changes often – if a button name differs slightly, look for the closest match.
