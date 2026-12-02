@@ -83,24 +83,34 @@ It does not rebuild the rest of the lab or send test traffic. Reruns keep an
 active hosted baseline; pass `-Force` to deploy reviewed code/config changes.
 The main provisioning hook also performs no hosted-agent smoke invocations.
 
-The hosted demo uses the **Invocations** protocol, not the managed agent's
-Responses endpoint. In the Foundry Invocations playground, enter a plain-text
-prompt; JSON `{"input":"..."}` is also accepted. Keep
-the same `agent_session_id` for follow-up turns. The JSON result contains
-`output`, `tools_called`, and `approval_required`. A proposed write has **not**
-executed. Display its exact name and arguments to the operator, then send a
-separate request in that session:
+The hosted demo exposes **Responses 2.0.0**, using the official Responses
+server for JSON, SSE, conversation history and native MCP approval items.
+Use the standard Foundry chat playground or Responses client with
+`{"input":"..."}`. Continue with `previous_response_id` or the same conversation.
+The direct route is
+`{project-endpoint}/agents/lab5-support-agent-hosted/endpoint/protocols/openai/responses?api-version=v1`.
+Read tools return native `mcp_call` items. Proposed writes return a native
+`mcp_approval_request` item and have **not** executed. Display its exact name
+and arguments, then submit a separate Responses request:
 
 ```json
-{"approval":{"id":"<returned-approval-id>","approve":true}}
+{
+  "previous_response_id": "<response-id>",
+  "input": [{
+    "type": "mcp_approval_response",
+    "approval_request_id": "<mcp-approval-request-id>",
+    "approve": true
+  }]
+}
 ```
 
 Use `false` to reject it. Natural-language approval is deliberately insufficient.
-Approvals cannot change the proposed arguments, cannot cross sessions, and are
+Approvals cannot change the proposed arguments, cannot cross conversations, and are
 consumed before dispatch to avoid replaying an uncertain write. This is a demo:
 conversation and pending-approval state are in memory and disappear on restart.
-There is no UI approval card or durable multi-replica session store; use an
-Invocations-aware client rather than the standard lab5 Responses demo app.
+The Responses server supplies the approval items for compatible client UI cards.
+There is no durable multi-replica Copilot session/approval store or conversation
+forking: use linear conversations, and start a new one after a runtime restart.
 Built-in shell, file-write and network tools are disabled; calculations run in
 Foundry Code Interpreter, not on the hosted agent's machine.
 

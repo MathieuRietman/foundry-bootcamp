@@ -73,4 +73,4 @@ class Approvals:
             return {"name": proposal["name"], "executed": False, "denied": True}
         # Consume before dispatch: an ambiguous network failure must never replay a write.
         result = await toolbox.call(proposal["name"], proposal["arguments"])
-        return {"name": proposal["name"], "result": result}
+        return {"name": proposal["name"], "arguments": proposal["arguments"], "result": result}
