@@ -6,7 +6,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'HostedDeployment.psm1')
-Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1') -Force
 if ($ProjectResourceId -notmatch '^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft.CognitiveServices/accounts/([^/]+)/projects/([^/]+)$') {
     throw 'Supply the existing lab5 project ARM resource ID.'
 }

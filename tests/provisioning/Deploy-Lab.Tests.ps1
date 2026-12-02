@@ -29,7 +29,10 @@ BeforeAll {
     }
     function Initialize-TestCostControls([string]$Root) {
         Get-Module Lab5Deployment | Remove-Module -Force
-        Import-Module (Join-Path $Root 'lab5\Lab5Deployment.psm1') -Force
+        & (Get-Command Import-Module -CommandType Cmdlet) (Join-Path $Root 'lab5\Lab5Deployment.psm1') -Force
+        # Keep the mocked current module; the warm-cache reload has its own regression test.
+        Mock Import-Module {} -ParameterFilter { $Name -like '*Lab5Deployment.psm1' }
+        Mock Sync-LabCostTelemetry -ModuleName Lab5Deployment {}
         Mock Get-AzContext -ModuleName Lab5Deployment {
             @{ Subscription = @{ Id = '00000000-0000-0000-0000-000000000001' } }
         }

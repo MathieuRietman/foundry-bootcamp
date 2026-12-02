@@ -119,10 +119,83 @@ function Publish-LabFunction {
     } while ($true)
 }
 
+function Wait-LabCostAccount([string]$Uri) {
+    $deadline = [datetime]::UtcNow.AddMinutes(10)
+    do {
+        $account = Invoke-LabRequest @{} GET $Uri
+        $state = $account.properties.provisioningState
+        if ($state -eq 'Succeeded') { return $account }
+        if ($state -in @('Failed', 'Canceled') -or [datetime]::UtcNow -ge $deadline) {
+            throw "Foundry account cost-telemetry update did not succeed (state: $state)."
+        }
+        Start-Sleep -Seconds 5
+    } while ($true)
+}
+
+function Sync-LabCostTelemetry {
+    param([string]$AccountResourceId, [string]$ApplicationInsightsResourceId)
+    if ($AccountResourceId -notmatch '^(/subscriptions/[^/]+/resourceGroups/([^/]+))/providers/Microsoft\.CognitiveServices/accounts/[^/]+$') {
+        throw 'Cost telemetry requires a Foundry account ARM resource ID.'
+    }
+    $groupId = $Matches[1]
+    $groupName = $Matches[2]
+    if (-not $ApplicationInsightsResourceId) {
+        $resources = @(Get-AzResource -ResourceGroupName $groupName -ResourceType 'Microsoft.Insights/components')
+        if ($resources.Count -ne 1) {
+            throw 'Supply -ApplicationInsightsResourceId when the bootcamp resource group does not contain exactly one Application Insights resource.'
+        }
+        $ApplicationInsightsResourceId = $resources[0].ResourceId
+    }
+    if ($ApplicationInsightsResourceId -notmatch "^$([regex]::Escape($groupId))/providers/Microsoft\.Insights/components/[^/]+$") {
+        throw 'Cost telemetry must use Application Insights in the same bootcamp resource group.'
+    }
+    Write-Host "Synchronizing account-level cost telemetry for $AccountResourceId; Azure account updates can take several minutes."
+    $accountUri = "https://management.azure.com$AccountResourceId`?api-version=2026-11-15-preview"
+    $account = Wait-LabCostAccount $accountUri
+    if (-not $account.identity.principalId) { throw 'Cost telemetry requires the Foundry account managed identity.' }
+    $insights = Invoke-LabRequest @{} GET "https://management.azure.com$ApplicationInsightsResourceId`?api-version=2020-02-02"
+    $connectionId = "$AccountResourceId/connections/bootcamp-cost-telemetry"
+    $connectionUri = "https://management.azure.com$connectionId`?api-version=2026-11-15-preview"
+    $desired = @{
+        properties = @{
+            category = 'AppInsights'; authType = 'ProjectManagedIdentity'; target = $ApplicationInsightsResourceId
+            isSharedToAll = $true
+            metadata = @{
+                ApiType = 'Azure'; ResourceId = $ApplicationInsightsResourceId
+                ApplicationInsightsConnectionString = $insights.properties.ConnectionString
+            }
+        }
+    }
+    $connection = Invoke-LabRequest @{} GET $connectionUri -AllowMissing
+    if (-not (Test-LabContains $connection $desired)) {
+        $null = Invoke-LabRequest @{} PUT $connectionUri $desired
+        $connection = Invoke-LabRequest @{} GET $connectionUri
+        if (-not (Test-LabContains $connection $desired)) { throw 'Cost telemetry connection readback differs.' }
+    }
+    $role = '3913510d-42f4-4e42-8a64-420c390055eb'
+    if (-not (Get-AzRoleAssignment -ObjectId $account.identity.principalId -Scope $ApplicationInsightsResourceId -RoleDefinitionId $role)) {
+        $null = New-AzRoleAssignment -ObjectId $account.identity.principalId -Scope $ApplicationInsightsResourceId -RoleDefinitionId $role
+    }
+    $settings = $account.properties['costControlConnections']
+    if (-not $settings -or $settings['appInsightsConnectionId'] -ne $connectionId) {
+        # A partial account update preserves models, networking and unrelated settings.
+        $desiredSettings = @{
+            properties = @{ costControlConnections = @{ appInsightsConnectionId = $connectionId } }
+        }
+        $null = Invoke-LabRequest @{} PATCH $accountUri $desiredSettings
+        $account = Wait-LabCostAccount $accountUri
+        if (-not (Test-LabContains $account $desiredSettings)) {
+            throw 'The account did not retain its cost-control Application Insights connection.'
+        }
+    }
+    Write-Host "Cost telemetry verified: $AccountResourceId -> $ApplicationInsightsResourceId."
+}
+
 function Sync-LabCostControls {
     param(
         [Parameter(Mandatory = $true)][string[]]$ProjectResourceId,
-        [datetimeoffset]$EndDate = '2027-12-03T00:00:00Z'
+        [datetimeoffset]$EndDate = '2027-12-03T00:00:00Z',
+        [string]$ApplicationInsightsResourceId
     )
     $context = Get-AzContext
     $today = [datetime]::UtcNow.Date
@@ -141,6 +214,7 @@ function Sync-LabCostControls {
         }
     ) | Sort-Object -Unique
     foreach ($account in $accounts) {
+        Sync-LabCostTelemetry -AccountResourceId $account -ApplicationInsightsResourceId $ApplicationInsightsResourceId
         $uri = "https://management.azure.com$account/costControls/bootcamp-project-monthly-15usd?api-version=2026-11-15-preview"
         $existing = Invoke-LabRequest @{} GET $uri -AllowMissing
         if ($existing -and ($existing.properties.category -ne 'Cost' -or $existing.properties.timeGrain -ne 'Monthly')) {

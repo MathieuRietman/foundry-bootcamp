@@ -6,7 +6,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'KnowledgeDeployment.psm1')
 Import-Module (Join-Path $PSScriptRoot 'McpDeployment.psm1')
 Import-Module (Join-Path $PSScriptRoot 'HostedDeployment.psm1')

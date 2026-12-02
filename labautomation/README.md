@@ -80,6 +80,26 @@ permissions and fails if the configuration cannot be saved and read back.
 Controls are created sequentially because overlapping preview creates can
 return HTTP 409.
 
+Deployment also connects **cost usage telemetry** to the existing Application
+Insights resource in the same bootcamp resource group. Each account gets an
+managed-identity `bootcamp-cost-telemetry` connection and the account setting
+`properties.costControlConnections.appInsightsConnectionId`. Project tracing
+connections alone do not configure this setting. The account managed identity
+gets Monitoring Metrics Publisher on that Application Insights resource only.
+This enables usage visibility without deploying another monitoring resource;
+usage can take about 15 minutes to appear and readers need monitoring access.
+The AppInsights connection API requires `ProjectManagedIdentity` even for this
+**account-owned** connection; the generic `AAD` auth type is rejected. Account
+ownership is determined by `/accounts/<name>/connections/...`, not the auth type.
+The account setting is applied with a partial ARM PATCH using API
+`2026-11-15-preview`; deployment waits for the asynchronous account update and
+verifies the saved setting without replacing account networking or models.
+If the group contains multiple Application Insights resources, explicitly pass
+`-ApplicationInsightsResourceId "<Application-Insights-ARM-ID>"` to the standalone
+cost-control script. Reruns verify the connection, setting and role.
+Deployment entry points reload their PowerShell helper module, so an older copy
+cached in an organizer's existing terminal cannot hide newly added commands.
+
 **This is not a $15 cap on the whole Azure bill.** The preview counts supported
 GPT/o-series model tokens and their estimated cost, not hosted-agent compute,
 tool charges (including Code Interpreter), Search, Storage, Functions or other
