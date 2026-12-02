@@ -49,6 +49,47 @@ New skill content requires an explicitly reviewed new version, not replacing v1.
 Read tools need no approval; create/update/delete always need approval.
 Native ingestion, retrieval, skills and Function use incur Azure charges.
 
+### Project cost controls (preview)
+
+PowerShell deploys `bootcamp-project-monthly-15usd` through the
+[Foundry ARM cost-control API](https://learn.microsoft.com/azure/foundry/how-to/create-cost-controls#create-cost-controls-programmatically),
+without Python or extra infrastructure. Each of the two bootcamp Foundry accounts
+gets one control with **USD 15 per project per month**, grouping by `project`,
+and **Block at 100%**. This gives every existing and future project its own $15
+budget, including both `bootcamp` projects, `lab4-dev`, `lab4-test` and `lab5`.
+Account-level controls avoid the preview limitation where project-owned controls
+count chat completions without blocking them, and do not prevent project deletion.
+
+Controls start on the creation day (UTC) and end **2027-12-03 00:00 UTC,
+exclusive**. Reruns preserve the original start and reset period, do not move the
+end date, and skip unchanged controls. Review/extend the end date before expiry;
+an expired control stops blocking. The main hook installs controls before
+data-plane provisioning, even when lab5 is skipped. Lab5 provisioning reconciles
+both accounts; standalone hosted deployment reconciles its target account.
+To apply only the controls to an existing environment, supply one project ID
+from each bootcamp account (no agents are redeployed or invoked):
+
+```powershell
+.\labautomation\lab5\deploy-cost-controls.ps1 -ProjectResourceId @(
+    "<primary-bootcamp-project-ARM-ID>", "<secondary-bootcamp-project-ARM-ID>")
+```
+
+An organizer can explicitly pass `-EndDate "<future-UTC-date>"` to extend the
+controls. Deployment requires Owner/Contributor or equivalent Foundry account
+permissions and fails if the configuration cannot be saved and read back.
+Controls are created sequentially because overlapping preview creates can
+return HTTP 409.
+
+**This is not a $15 cap on the whole Azure bill.** The preview counts supported
+GPT/o-series model tokens and their estimated cost, not hosted-agent compute,
+tool charges (including Code Interpreter), Search, Storage, Functions or other
+Azure services. PTU and other model providers are not covered; newly released
+models need an available price. Changes take up to 15 minutes, an in-flight
+request can cross the threshold, and requests can run if the budget check times
+out. New covered requests then return `429` / `x-ms-budget-cause: budget_exceeded`
+(or a streamed error) until the monthly reset. No Event Grid alert is configured;
+blocking does not require Event Grid or Application Insights.
+
 ### Lab5 hosted Copilot SDK demo
 
 The hook also deploys **`lab5-support-agent-hosted`**, a separate Python
@@ -78,7 +119,8 @@ PowerShell and azd to that environment, select its subscription, then run:
 .\labautomation\lab5\deploy-hosted-agent.ps1 -ProjectResourceId "<lab5-project-ARM-ID>"
 ```
 
-The script discovers the existing Copilot agent's model and MCP endpoints.
+The script reconciles the target account's per-project cost control, then
+discovers the existing Copilot agent's model and MCP endpoints.
 It does not rebuild the rest of the lab or send test traffic. Reruns keep an
 active hosted baseline; pass `-Force` to deploy reviewed code/config changes.
 The main provisioning hook also performs no hosted-agent smoke invocations.

@@ -388,6 +388,7 @@ $config = @{
 }
 Assert-LabScope $config
 Assert-SupportGuardrail $config
+Sync-LabCostControls -ProjectResourceId @($Outputs.FoundryProjectResourceId, $Outputs.SecondaryFoundryProjectResourceId)
 $work = Join-Path ([IO.Path]::GetTempPath()) "bootcamp-lab5-$([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $work
 try {

@@ -219,7 +219,7 @@ $requiredOutputs = @(
     'FoundryProjectEndpoint', 'ChatDeploymentName', 'EmbeddingDeploymentName',
     'SearchEndpoint', 'StorageAccountName', 'StorageBaselineContainerName',
     'SecondaryFoundryProjectEndpoint', 'SecondaryChatDeploymentName', 'McpServerUrl', 'McpConnectionName'
-    'JudgeDeploymentName', 'FoundryProjectResourceId'
+    'JudgeDeploymentName', 'FoundryProjectResourceId', 'SecondaryFoundryProjectResourceId'
 )
 if ($enableLab5) {
     $requiredOutputs += @('Lab5ProjectEndpoint', 'Lab5ProjectResourceId', 'Lab5FunctionAppName',
@@ -238,6 +238,9 @@ foreach ($key in $requiredOutputs) {
 if ([string]::IsNullOrWhiteSpace($coreDeployment.LocationUsed)) {
     throw 'Foundry core deployment is missing required output Region. No credentials were published.'
 }
+
+& (Join-Path $PSScriptRoot 'lab5\deploy-cost-controls.ps1') -ProjectResourceId @(
+    $coreDeployment.Outputs.FoundryProjectResourceId, $coreDeployment.Outputs.SecondaryFoundryProjectResourceId)
 
 $baselineIndexName = & (Join-Path $PSScriptRoot 'provision-baseline.ps1') `
     -StorageAccountName $coreDeployment.Outputs.StorageAccountName `

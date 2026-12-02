@@ -119,4 +119,80 @@ function Publish-LabFunction {
     } while ($true)
 }
 
-Export-ModuleMember -Function Assert-LabScope, Invoke-LabCli, Invoke-LabRequest, Test-LabContains, Publish-LabFunction
+function Sync-LabCostControls {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$ProjectResourceId,
+        [datetimeoffset]$EndDate = '2027-12-03T00:00:00Z'
+    )
+    $context = Get-AzContext
+    $today = [datetime]::UtcNow.Date
+    if ($PSBoundParameters.ContainsKey('EndDate') -and $EndDate -le [datetimeoffset]::UtcNow) {
+        throw 'The cost-control end date must be in the future.'
+    }
+    $accounts = @(
+        foreach ($id in $ProjectResourceId) {
+            if ($id -notmatch '^(/subscriptions/([^/]+)/resourceGroups/[^/]+/providers/Microsoft\.CognitiveServices/accounts/[^/]+)/projects/[^/]+$') {
+                throw 'Cost controls require existing Foundry project ARM resource IDs.'
+            }
+            if (-not $context -or $context.Subscription.Id -ne $Matches[2]) {
+                throw 'Select the target subscription in Azure PowerShell before deploying cost controls.'
+            }
+            $Matches[1]
+        }
+    ) | Sort-Object -Unique
+    foreach ($account in $accounts) {
+        $uri = "https://management.azure.com$account/costControls/bootcamp-project-monthly-15usd?api-version=2026-11-15-preview"
+        $existing = Invoke-LabRequest @{} GET $uri -AllowMissing
+        if ($existing -and ($existing.properties.category -ne 'Cost' -or $existing.properties.timeGrain -ne 'Monthly')) {
+            throw 'The named bootcamp cost control has a different budget type or reset period; review it explicitly.'
+        }
+        $start = if ($existing) { [datetimeoffset]$existing.properties.timePeriod.startDate }
+            else { [datetimeoffset]::new($today, [timespan]::Zero) }
+        $end = if ($existing -and -not $PSBoundParameters.ContainsKey('EndDate')) {
+            [datetimeoffset]$existing.properties.timePeriod.endDate
+        } else { $EndDate }
+        if ($end -le [datetimeoffset]::UtcNow) { throw 'The cost-control end date must be in the future; extend it explicitly.' }
+        if ($start -gt [datetimeoffset]::UtcNow -or $start -ge $end) {
+            throw 'The bootcamp cost control must start today or earlier and end after its start date.'
+        }
+        $desired = @{
+            properties = @{
+                category = 'Cost'; amount = 15; timeGrain = 'Monthly'
+                timePeriod = @{
+                    startDate = $start.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                    endDate = $end.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                }
+                # Account-level grouping also blocks chat completions in this preview.
+                grouping = @(@{ name = 'project'; type = 'AdditionalInfoKey' })
+                providerProperties = @{
+                    actions = @{
+                        Block_GreaterThanOrEqualTo_100_Percent = @{
+                            type = 'Block'; operator = 'GreaterThanOrEqualTo'
+                            threshold = 100; thresholdType = 'Percentage'
+                        }
+                    }
+                }
+            }
+        }
+        if (-not (Test-LabCostControl $existing $desired)) {
+            $headers = if ($existing) { @{} } else { @{ 'If-None-Match' = '*' } }
+            $null = Invoke-LabRequest @{} PUT $uri $desired -Headers $headers
+            $existing = Invoke-LabRequest @{} GET $uri
+            if (-not (Test-LabCostControl $existing $desired)) {
+                throw "Cost-control readback differs from the requested settings on $account."
+            }
+        }
+        Write-Host "Cost control verified: $account, USD 15 per project/month, Block at 100%, ends $($desired.properties.timePeriod.endDate). Changes take up to 15 minutes."
+    }
+}
+
+function Test-LabCostControl($Actual, $Expected) {
+    if (-not $Actual -or $Actual.properties['filter']) { return $false }
+    foreach ($name in @('startDate', 'endDate')) {
+        $Actual.properties.timePeriod[$name] =
+            ([datetimeoffset]$Actual.properties.timePeriod[$name]).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    return Test-LabContains $Actual $Expected
+}
+
+Export-ModuleMember -Function Assert-LabScope, Invoke-LabCli, Invoke-LabRequest, Test-LabContains, Publish-LabFunction, Sync-LabCostControls

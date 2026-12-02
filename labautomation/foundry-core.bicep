@@ -1060,6 +1060,7 @@ output JudgeDeploymentName string = judge.name
 output FoundryProjectResourceId string = project.id
 output EmbeddingDeploymentName string = embedding.name
 output SecondaryFoundryProjectEndpoint string = uri(secondaryAccount.properties.endpoints['AI Foundry API'], 'api/projects/${secondaryProject.name}')
+output SecondaryFoundryProjectResourceId string = secondaryProject.id
 output SecondaryChatDeploymentName string = secondaryChat.name
 output McpServerUrl string = mcpConnection.properties.target
 output McpConnectionName string = mcpConnection.name
