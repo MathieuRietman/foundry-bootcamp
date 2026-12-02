@@ -5,11 +5,20 @@ import json
 import logging
 import os
 from pathlib import Path
+from time import perf_counter
 
+import httpx
 from azure.ai.agentserver.responses import ResponseEventStream, ResponsesAgentServerHost
-from azure.identity import DefaultAzureCredential
+from azure.ai.agentserver.responses._id_generator import IdGenerator
+from azure.identity.aio import DefaultAzureCredential, get_bearer_token_provider
 from copilot import CopilotClient, ToolSet
 from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
+from copilot.session_events import (
+    AssistantMessageData,
+    AssistantMessageDeltaData,
+    AssistantTurnRetryData,
+    AssistantUsageData,
+)
 from copilot.tools import Tool, ToolResult
 from toolbox import Approvals, Toolbox
 
@@ -18,9 +27,10 @@ SKILLS = ROOT / "skills" if (ROOT / "skills").exists() else ROOT.parent / "skill
 DEFINITION = ROOT / "support-agent-copilot.json"
 if not DEFINITION.exists():
     DEFINITION = ROOT.parent / "agents" / "support-agent-copilot.json"
-app = ResponsesAgentServerHost()
 logger = logging.getLogger(__name__)
 credential = DefaultAzureCredential()
+token_provider = get_bearer_token_provider(credential, "https://ai.azure.com/.default")
+http = httpx.AsyncClient(timeout=120)
 client = CopilotClient(
     mode="empty",
     use_logged_in_user=False,
@@ -28,6 +38,61 @@ client = CopilotClient(
 )
 client_lock = asyncio.Lock()
 sessions = {}
+
+
+async def bearer_token(_request=None):
+    return await token_provider()
+
+
+async def shutdown():
+    try:
+        await client.stop()
+    finally:
+        try:
+            await http.aclose()
+        finally:
+            await credential.close()
+
+
+class ServiceDeskHost(ResponsesAgentServerHost):
+    async def _dispatch_shutdown(self):
+        # Preserve the protocol host's cancellation/drain before closing shared clients.
+        try:
+            await super()._dispatch_shutdown()
+        finally:
+            await shutdown()
+
+
+app = ServiceDeskHost()
+
+
+class StreamedMessages:
+    def __init__(self, stream):
+        self.stream = stream
+        self.messages = {}
+        self.completed = set()
+
+    def emit(self, data):
+        if data.parent_tool_call_id or data.message_id in self.completed:
+            return
+        if isinstance(data, AssistantMessageData) and not data.content and data.message_id not in self.messages:
+            return
+        if data.message_id not in self.messages:
+            message = self.stream.add_output_item_message()
+            text = message.add_text_content()
+            self.messages[data.message_id] = message, text
+            yield message.emit_added()
+            yield text.emit_added()
+            if isinstance(data, AssistantMessageData):
+                yield text.emit_delta(data.content)
+        message, text = self.messages[data.message_id]
+        if isinstance(data, AssistantMessageDeltaData):
+            yield text.emit_delta(data.delta_content)
+        else:
+            yield text.emit_text_done(data.content)
+            yield text.emit_done()
+            yield message.emit_done()
+            self.completed.add(data.message_id)
 
 
 def allow_skill_read(request, _invocation):
@@ -47,7 +112,7 @@ class ServiceDesk:
         self.session = None
         self.calls = []
         self.definition = json.loads(DEFINITION.read_text(encoding="utf-8-sig"))
-        self.toolbox = Toolbox(os.environ["TOOLBOX_ENDPOINT"], credential)
+        self.toolbox = Toolbox(os.environ["TOOLBOX_ENDPOINT"], bearer_token, http)
         self.reads, self.writes = set(), set()
         for tool in self.definition["tools"]:
             if tool["type"] == "code_interpreter":
@@ -92,10 +157,6 @@ class ServiceDesk:
         if not expected.issubset({tool["name"] for tool in remote_tools}):
             raise RuntimeError("The hosted toolbox is missing required service-desk tools.")
 
-        async def bearer_token(_request):
-            token = await asyncio.to_thread(credential.get_token, "https://ai.azure.com/.default")
-            return token.token
-
         async with client_lock:
             await client.start()
         self.session = await client.create_session(
@@ -121,32 +182,85 @@ class ServiceDesk:
             enable_skills=True,
             skill_directories=[str(SKILLS)],
             on_permission_request=allow_skill_read,
+            streaming=True,
             infinite_sessions={"enabled": False},
             # The restricted harness cannot read SDK spill files; keep retrieved evidence in context.
             large_output={"enabled": False},
         )
 
-    async def reply(self, body):
+    async def reply(self, body, on_message, response_id=None):
+        started = perf_counter()
         async with self.lock:
-            await self.connect()
-            self.calls = []
-            if "approval" in body:
-                result = await self.approvals.resolve(body["approval"], self.toolbox)
-                if "result" in result:
-                    self.calls.append(result)
-                prompt = "The client resolved a pending tool approval. Actual result:\n" + json.dumps(result)
-            else:
-                prompt = body["input"]
+            acquired = perf_counter()
+            first_text_ms, unsubscribe, status = None, None, "failed"
+
+            def handle_event(event):
+                nonlocal first_text_ms
+                data = event.data
+                if isinstance(data, (AssistantMessageDeltaData, AssistantMessageData)) and not data.parent_tool_call_id:
+                    if first_text_ms is None and (
+                        data.delta_content if isinstance(data, AssistantMessageDeltaData) else data.content
+                    ):
+                        first_text_ms = round((perf_counter() - started) * 1000)
+                        logger.info("first_text duration_ms=%d", first_text_ms)
+                    on_message(data)
+                elif isinstance(data, AssistantUsageData):
+                    logger.info(
+                        "model_usage model=%s input_tokens=%s output_tokens=%s cached_tokens=%s "
+                        "reasoning_tokens=%s duration=%s ttft=%s",
+                        data.model,
+                        data.input_tokens,
+                        data.output_tokens,
+                        data.cache_read_tokens,
+                        data.reasoning_tokens,
+                        data.duration,
+                        data.time_to_first_token,
+                    )
+                elif isinstance(data, AssistantTurnRetryData):
+                    reason = (data.reason or "").lower()
+                    logger.info(
+                        "model_retry model=%s rate_limited=%s", data.model, "429" in reason or "rate_limit" in reason
+                    )
+
             try:
+                await self.connect()
+                logger.info(
+                    "turn_setup queue_ms=%d setup_ms=%d",
+                    round((acquired - started) * 1000),
+                    round((perf_counter() - acquired) * 1000),
+                )
+                self.calls = []
+                # Assign a native ID before the SDK can mention the proposal in streamed text.
+                self.approvals.new_id = lambda: IdGenerator.new_mcp_approval_request_item_id(response_id)
+                if "approval" in body:
+                    result = await self.approvals.resolve(body["approval"], self.toolbox)
+                    if "result" in result:
+                        self.calls.append(result)
+                    prompt = "The client resolved a pending tool approval. Actual result:\n" + json.dumps(result)
+                else:
+                    prompt = body["input"]
+                unsubscribe = self.session.on(handle_event)
                 message = await self.session.send_and_wait(prompt, timeout=180)
+                status = "completed"
+                return {
+                    "message": message.data if message else None,
+                    "approval_required": self.approvals.pending,
+                    "tools_called": self.calls,
+                }
             except (TimeoutError, asyncio.CancelledError):
-                await self.session.abort()
+                status = "aborted"
+                if self.session:
+                    await self.session.abort()
                 raise
-            return {
-                "output": message.data.content if message else "",
-                "approval_required": self.approvals.pending,
-                "tools_called": self.calls,
-            }
+            finally:
+                if unsubscribe:
+                    unsubscribe()
+                logger.info(
+                    "turn_complete status=%s duration_ms=%d first_text_ms=%s",
+                    status,
+                    round((perf_counter() - started) * 1000),
+                    first_text_ms,
+                )
 
 
 @app.response_handler
@@ -176,20 +290,36 @@ async def respond(request, context, cancellation_signal):
             sessions[key] = ServiceDesk()
         desk = sessions[key]
         sessions[(user, context.response_id)] = desk
-        turn = asyncio.create_task(desk.reply(body))
+        updates = asyncio.Queue()
+        messages = StreamedMessages(stream)
+
+        async def run_turn():
+            try:
+                return await desk.reply(body, updates.put_nowait, context.response_id)
+            finally:
+                updates.put_nowait(None)
+
+        turn = asyncio.create_task(run_turn())
         cancelled = asyncio.create_task(cancellation_signal.wait())
+        next_update = None
         try:
-            done, _ = await asyncio.wait((turn, cancelled), return_when=asyncio.FIRST_COMPLETED)
-            if cancelled in done:
-                turn.cancel()
-                await asyncio.gather(turn, return_exceptions=True)
-                return
+            while True:
+                next_update = asyncio.create_task(updates.get())
+                done, _ = await asyncio.wait((next_update, cancelled), return_when=asyncio.FIRST_COMPLETED)
+                if cancelled in done:
+                    return
+                data = next_update.result()
+                if data is None:
+                    break
+                for event in messages.emit(data):
+                    yield event
             result = await turn
         finally:
-            cancelled.cancel()
-            if not turn.done():
-                turn.cancel()
-            await asyncio.gather(turn, cancelled, return_exceptions=True)
+            tasks = [task for task in (turn, cancelled, next_update) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         for call in result["tools_called"]:
             label, _, name = call["name"].rpartition("___")
             builder = stream.add_output_item_mcp_call(label or "foundry-toolbox", name)
@@ -205,9 +335,7 @@ async def respond(request, context, cancellation_signal):
             )
         pending = result["approval_required"]
         if pending:
-            builder = stream.add_output_item_mcp_approval_request()
-            old_id, pending["id"] = pending["id"], builder.item_id
-            result["output"] = result["output"].replace(old_id, pending["id"])
+            builder = stream.add_output_item(pending["id"])
             label, _, name = pending["name"].rpartition("___")
             item = {
                 "type": "mcp_approval_request",
@@ -218,13 +346,14 @@ async def respond(request, context, cancellation_signal):
             }
             yield builder.emit_added(item)
             yield builder.emit_done(item)
-        for event in stream.output_item_message(result["output"]):
-            yield event
+        if result["message"]:
+            for event in messages.emit(result["message"]):
+                yield event
         yield stream.emit_completed()
     except ValueError as error:
         yield stream.emit_failed(code="invalid_prompt", message=str(error))
-    except Exception:
-        logger.exception("Service-desk response failed.")
+    except Exception as error:
+        logger.error("Service-desk response failed: %s", type(error).__name__)
         yield stream.emit_failed(
             message="Response failed. A submitted write may have completed; verify before proposing it again."
         )

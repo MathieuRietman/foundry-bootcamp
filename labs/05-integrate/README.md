@@ -18,10 +18,10 @@ First, generate real traffic. Then inspect conversations, traces, evaluations,
 guardrails and costs to understand how to operate the agents.
 
 The standard traffic, guardrail tests, evaluations and optimization exercises use
-`lab5-support-agent` on `bootcamp-chat`. The managed Copilot and hosted agents use
-`bootcamp-chat-test` (`gpt-6.1-terra`) and are available for optional manual
-comparison. Comparing these agents changes both the harness and model, so it
-does not isolate the effect of either one.
+`lab5-support-agent` on `bootcamp-chat`. The managed Copilot and hosted agents
+use the same `bootcamp-chat` deployment (`gpt-5.4-mini`) and are available for
+optional manual comparison. The model is shared, but the harness, skills and
+tool wiring differ, so this is not a controlled harness-only comparison.
 
 ## Prerequisites
 
@@ -71,8 +71,8 @@ Customer / service desk
         v
 Choose an agent in project lab5
   +-- lab5-support-agent          prompt agent           | bootcamp-chat
-  +-- lab5-support-agent-copilot  managed Copilot harness | bootcamp-chat-test
-  `-- lab5-support-agent-hosted   hosted GitHub Copilot SDK | bootcamp-chat-test
+  +-- lab5-support-agent-copilot  managed Copilot harness | bootcamp-chat
+  `-- lab5-support-agent-hosted   hosted GitHub Copilot SDK | bootcamp-chat
         |
         v
 Shared capabilities (different tool wiring, the same support data)

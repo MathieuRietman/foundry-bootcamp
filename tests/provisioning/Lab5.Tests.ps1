@@ -45,6 +45,8 @@ Describe 'Lab5 deployment output wiring' {
         }
         $Outputs.Lab5ProjectResourceId = "/subscriptions/sub/resourceGroups/participant/providers/Microsoft.CognitiveServices/accounts/shared/projects/$projectName"
         $Outputs.Lab5ProjectEndpoint = "https://foundry.example/api/projects/$projectName"
+        $Outputs.ChatDeploymentName = 'existing-shared-chat'
+        $Outputs.Lab5CopilotChatDeploymentName = 'obsolete-copilot-deployment'
         Mock Get-AzContext { @{ Tenant = @{ Id = 'tenant' } } }
         Mock Assert-LabScope {}
         Mock Assert-SupportGuardrail {}
@@ -55,6 +57,8 @@ Describe 'Lab5 deployment output wiring' {
 
         $config.AZURE_AI_PROJECT_NAME | Should -Be $projectName
         $config.AZURE_AI_PROJECT_RESOURCE_ID | Should -Be $Outputs.Lab5ProjectResourceId
+        $config.COPILOT_MODEL_DEPLOYMENT_NAME | Should -Be $Outputs.ChatDeploymentName
+        $config.MODEL_DEPLOYMENT_NAME | Should -Be $Outputs.ChatDeploymentName
         Should -Invoke Sync-LabCostControls -Times 1 -Exactly -ParameterFilter {
             @($ProjectResourceId).Count -eq 1 -and $ProjectResourceId -eq $Outputs.Lab5ProjectResourceId -and $BestEffort
         }
@@ -104,8 +108,8 @@ Describe 'Direct support and knowledge MCP tools' {
         $script:AgentConfig = @{
             KNOWLEDGE_BASE_MCP_ENDPOINT = 'https://search.example/mcp'
             SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
-            MODEL_DEPLOYMENT_NAME = 'chat'
-            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat-test'
+            MODEL_DEPLOYMENT_NAME = 'bootcamp-chat'
+            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat'
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
         }
     }
@@ -133,10 +137,10 @@ Describe 'Direct support and knowledge MCP tools' {
             Should -Be '/owned/account/raiPolicies/customer-support-guardrail'
     }
 
-    It 'keeps support and Copilot on independent model deployments' {
-        (Get-AgentDefinition $script:AgentConfig 'support-agent.json').definition.model | Should -Be 'chat'
+    It 'uses the shared chat deployment for support and Copilot' {
+        (Get-AgentDefinition $script:AgentConfig 'support-agent.json').definition.model | Should -Be 'bootcamp-chat'
         (Get-AgentDefinition $script:AgentConfig 'support-agent-copilot.json').definition.model |
-            Should -Be 'bootcamp-chat-test'
+            Should -Be 'bootcamp-chat'
     }
 }
 
@@ -148,7 +152,7 @@ Describe 'Unused support toolbox' {
             SUPPORT_CALLS_MCP_ENDPOINT = 'https://calls.example/mcp'
             DATE_TIME_MCP_ENDPOINT = 'https://clock.example/mcp'
             MODEL_DEPLOYMENT_NAME = 'chat'
-            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat-test'
+            COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat'
             CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID = '/owned/account/raiPolicies/customer-support-guardrail'
         }
         Mock Get-LabVersions { if ($Config.ContainsKey('TestSaved')) { $Config.TestSaved } }
@@ -430,7 +434,7 @@ Describe 'Copilot preview activation' {
             'CUSTOMER_SUPPORT_GUARDRAIL_RESOURCE_ID')) {
             $script:Config[$name] = 'test-value'
         }
-        $script:Config.COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat-test'
+        $script:Config.COPILOT_MODEL_DEPLOYMENT_NAME = 'bootcamp-chat'
         Mock Sync-Skills {}
         Mock Get-AgentDefinition { @{ name = 'lab5-support-agent-copilot'; definition = @{} } }
         $script:LookupCount = 0
@@ -467,12 +471,12 @@ Describe 'Copilot preview activation' {
         $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS | Should -Be 'original-value'
     }
 
-    It 'binds all Copilot model aliases to its separate deployment' {
+    It 'binds all Copilot model aliases to the shared chat deployment' {
         Deploy-Copilot $script:Config
         foreach ($name in @('COPILOT_MODEL_DEPLOYMENT_NAME', 'CALCULATOR_MODEL_DEPLOYMENT_NAME', 'AZURE_AI_MODEL_DEPLOYMENT_NAME')) {
             Should -Invoke Invoke-LabCli -Times 1 -Exactly -ParameterFilter {
                 $Arguments[0] -eq 'env' -and $Arguments[1] -eq 'set' -and
-                $Arguments[2] -eq $name -and $Arguments[3] -eq 'bootcamp-chat-test'
+                $Arguments[2] -eq $name -and $Arguments[3] -eq 'bootcamp-chat'
             }
         }
     }
