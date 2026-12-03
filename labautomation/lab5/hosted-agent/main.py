@@ -8,6 +8,7 @@ from pathlib import Path
 from time import perf_counter
 
 import httpx
+from azure.ai.agentserver.core import get_request_context
 from azure.ai.agentserver.responses import ResponseEventStream, ResponsesAgentServerHost
 from azure.ai.agentserver.responses._id_generator import IdGenerator
 from azure.identity.aio import DefaultAzureCredential, get_bearer_token_provider
@@ -111,6 +112,7 @@ class ServiceDesk:
         self.approvals = Approvals()
         self.session = None
         self.calls = []
+        self.turn_headers = {}
         self.definition = json.loads(DEFINITION.read_text(encoding="utf-8-sig"))
         self.toolbox = Toolbox(os.environ["TOOLBOX_ENDPOINT"], bearer_token, http)
         self.reads, self.writes = set(), set()
@@ -133,7 +135,7 @@ class ServiceDesk:
             if name in self.writes:
                 result = self.approvals.propose(name, invocation.arguments)
             else:
-                result = await self.toolbox.call(name, invocation.arguments)
+                result = await self.toolbox.call(name, invocation.arguments, self.turn_headers)
             if name not in self.writes:
                 self.calls.append({"name": name, "arguments": invocation.arguments, "result": result})
             return ToolResult(
@@ -152,7 +154,7 @@ class ServiceDesk:
     async def connect(self):
         if self.session:
             return
-        remote_tools = await self.toolbox.list_tools()
+        remote_tools = await self.toolbox.list_tools(self.turn_headers)
         expected = self.reads | self.writes
         if not expected.issubset({tool["name"] for tool in remote_tools}):
             raise RuntimeError("The hosted toolbox is missing required service-desk tools.")
@@ -188,7 +190,7 @@ class ServiceDesk:
             large_output={"enabled": False},
         )
 
-    async def reply(self, body, on_message, response_id=None):
+    async def reply(self, body, on_message, response_id=None, platform_headers=None):
         started = perf_counter()
         async with self.lock:
             acquired = perf_counter()
@@ -223,6 +225,8 @@ class ServiceDesk:
                     )
 
             try:
+                # The desk lock keeps persistent SDK tool callbacks scoped to this turn.
+                self.turn_headers = dict(platform_headers or {})
                 await self.connect()
                 logger.info(
                     "turn_setup queue_ms=%d setup_ms=%d",
@@ -233,14 +237,14 @@ class ServiceDesk:
                 # Assign a native ID before the SDK can mention the proposal in streamed text.
                 self.approvals.new_id = lambda: IdGenerator.new_mcp_approval_request_item_id(response_id)
                 if "approval" in body:
-                    result = await self.approvals.resolve(body["approval"], self.toolbox)
+                    result = await self.approvals.resolve(body["approval"], self.toolbox, self.turn_headers)
                     if "result" in result:
                         self.calls.append(result)
                     prompt = "The client resolved a pending tool approval. Actual result:\n" + json.dumps(result)
                 else:
                     prompt = body["input"]
                 unsubscribe = self.session.on(handle_event)
-                message = await self.session.send_and_wait(prompt, timeout=180)
+                message = await self.session.send_and_wait(prompt, timeout=180, request_headers=self.turn_headers)
                 status = "completed"
                 return {
                     "message": message.data if message else None,
@@ -253,6 +257,7 @@ class ServiceDesk:
                     await self.session.abort()
                 raise
             finally:
+                self.turn_headers = {}
                 if unsubscribe:
                     unsubscribe()
                 logger.info(
@@ -265,6 +270,7 @@ class ServiceDesk:
 
 @app.response_handler
 async def respond(request, context, cancellation_signal):
+    platform_headers = get_request_context().platform_headers()
     stream = ResponseEventStream(
         response_id=context.response_id, request=request, model=os.environ.get("AZURE_AI_MODEL_DEPLOYMENT_NAME")
     )
@@ -295,7 +301,7 @@ async def respond(request, context, cancellation_signal):
 
         async def run_turn():
             try:
-                return await desk.reply(body, updates.put_nowait, context.response_id)
+                return await desk.reply(body, updates.put_nowait, context.response_id, platform_headers)
             finally:
                 updates.put_nowait(None)
 

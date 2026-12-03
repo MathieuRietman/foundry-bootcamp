@@ -1,6 +1,23 @@
 # Lab 05: Operate and Integrate it
 
-Lab 5 is about operating agents at scale and integrating them into an application.
+> 🧊 **Foundry Bootcamp** · Session 5 of 6 · ⏰ 14:00 · [Session overview](../../challenges/challenge-05.md)
+>
+> **Why:** Running is not delivering. Use traffic, traces, quality scores and cost to
+> check that the agent does what you hoped.
+
+Start with real traffic, then investigate what happened. You test the prepared
+`lab5-support-agent`, follow a conversation into its trace, inspect operational
+metrics and continuous evaluation scores, test policy and guardrail boundaries,
+and define a custom evaluator. Start a quality optimization from recent traces,
+then compare costs. Finally, switch
+from a single project to **Manage > Fleet** to explore projects, agents and
+models across your subscription.
+
+The standard traffic, guardrail tests, evaluations and optimization exercises use
+`lab5-support-agent` on `bootcamp-chat`. The managed Copilot and hosted agents
+use the same `bootcamp-chat` deployment (`gpt-5.4-mini`) and are available for
+optional manual comparison. The model is shared, but the harness, skills and
+tool wiring differ, so this is not a controlled harness-only comparison.
 
 All lab 5 commands below run in **PowerShell 7 (`pwsh`) on Windows or Linux**,
 including the repository's **Dev Container** or **GitHub Codespaces** environment
@@ -13,15 +30,6 @@ bounded retries wherever practical: the dataset loop waits 60 seconds and
 retries the failed request up to three times, including returned
 `rate_limit_exceeded` responses. If retries are exhausted, let the quota recover
 before retrying the failed request. Do not immediately rerun the entire workload.
-
-First, generate real traffic. Then inspect conversations, traces, evaluations,
-guardrails and costs to understand how to operate the agents.
-
-The standard traffic, guardrail tests, evaluations and optimization exercises use
-`lab5-support-agent` on `bootcamp-chat`. The managed Copilot and hosted agents
-use the same `bootcamp-chat` deployment (`gpt-5.4-mini`) and are available for
-optional manual comparison. The model is shared, but the harness, skills and
-tool wiring differ, so this is not a controlled harness-only comparison.
 
 ## Prerequisites
 
@@ -91,6 +99,9 @@ the standard exercises.
 ## Quick start
 
 ### Optional: use the Dev Container or GitHub Codespaces
+
+For GitHub Codespaces or the Dev Container, use or fork
+[JoranBergfeld/foundry-bootcamp](https://github.com/JoranBergfeld/foundry-bootcamp).
 
 The repository includes `.devcontainer/devcontainer.json` for **lab 5**.
 Locally, install Docker and VS Code's **Dev Containers** extension, open the

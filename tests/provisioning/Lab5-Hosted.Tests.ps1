@@ -1,5 +1,9 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\..\labautomation\lab5\HostedDeployment.psm1') -Force
+    InModuleScope HostedDeployment {
+        function script:Get-AzRoleAssignment { param($ObjectId, $Scope, $RoleDefinitionId) }
+        function script:New-AzRoleAssignment { param($ObjectId, $Scope, $RoleDefinitionId) }
+    }
 }
 
 Describe 'Lab5 hosted Copilot deployment' {
