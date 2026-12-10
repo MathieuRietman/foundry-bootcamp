@@ -84,6 +84,28 @@ AfterAll {
 }
 
 Describe 'Real TCP connection reuse (loopback, no Azure credentials or resources)' {
+    It 'reuses one source port for 48 Lab 5 knowledge helper requests instead of 48 unpooled requests' {
+        Import-Module (Join-Path $PSScriptRoot '..\..\labautomation\lab5\KnowledgeDeployment.psm1') -Force
+        Mock Get-ProvisioningToken -ModuleName KnowledgeDeployment { 'loopback-test-only' }
+        $config = @{
+            AZURE_KNOWLEDGE_STORAGE_ENDPOINT = "$($script:Server.Uri)/"
+            PROVISIONING_HTTP_SESSIONS = @{}
+        }
+        try {
+            $baseline = @(1..48 | ForEach-Object {
+                (Invoke-WebRequest "$($script:Server.Uri)/unpooled/$_" -NoProxy).Content
+            })
+            $pooled = @(1..48 | ForEach-Object {
+                (Invoke-KnowledgeBlob $config GET @{ container = 'kb'; name = "$_.md" } @{}).Content
+            })
+            @($baseline | Sort-Object -Unique).Count | Should -Be 48
+            @($pooled | Sort-Object -Unique).Count | Should -Be 1
+            Write-Host 'Knowledge helper TCP source ports: 48 GET requests; unpooled=48; pooled=1; reduction=97.9%.'
+        } finally {
+            foreach ($session in $config.PROVISIONING_HTTP_SESSIONS.Values) { $session.Dispose() }
+        }
+    }
+
     It 'shares one connection across child provisioning script stages in the same job' {
         . $script:Helper
         $stage = Join-Path $TestDrive 'stage.ps1'

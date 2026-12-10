@@ -140,7 +140,7 @@ function Invoke-ProvisioningRequest {
         }
         if ($ResourceUrl -eq 'https://storage.azure.com/') {
             $Headers['x-ms-date'] = [DateTime]::UtcNow.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
-            $Headers['x-ms-version'] = '2022-11-02'
+            if (-not $Headers.ContainsKey('x-ms-version')) { $Headers['x-ms-version'] = '2022-11-02' }
         }
         # WebSession retains request headers; never leak conditional/MCP headers into the next call.
         $session.Headers.Clear()
@@ -211,12 +211,14 @@ function Assert-ProvisioningBlob($Response, [byte[]]$Bytes, [string]$Hash, [stri
     }
 }
 
-function Publish-ProvisioningBlob([string]$Uri, [byte[]]$Bytes, [string]$ContentType) {
+function Publish-ProvisioningBlob([string]$Uri, [byte[]]$Bytes, [string]$ContentType, [switch]$CreateFirst) {
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
-    $existing = Invoke-ProvisioningRequest -Uri $Uri -Method Head -ResourceUrl 'https://storage.azure.com/' -AcceptStatus 404
-    if ($existing.StatusCode -ne 404) {
-        Assert-ProvisioningBlob $existing $Bytes $hash $Uri
-        return
+    if (-not $CreateFirst) {
+        $existing = Invoke-ProvisioningRequest -Uri $Uri -Method Head -ResourceUrl 'https://storage.azure.com/' -AcceptStatus 404
+        if ($existing.StatusCode -ne 404) {
+            Assert-ProvisioningBlob $existing $Bytes $hash $Uri
+            return
+        }
     }
     $headers = @{
         'x-ms-blob-type' = 'BlockBlob'

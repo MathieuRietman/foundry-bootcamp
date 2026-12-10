@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$StorageAccountName,
     [Parameter(Mandatory = $true)]
-    [string]$ContainerName
+    [string]$ContainerName,
+    [switch]$CreateBlobsFirst
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +32,7 @@ try {
         try {
             $stream.CopyTo($buffer)
             $uri = "https://$StorageAccountName.blob.core.windows.net/$ContainerName/$($entry.FullName)"
-            Publish-ProvisioningBlob $uri $buffer.ToArray() 'text/markdown; charset=utf-8'
+            Publish-ProvisioningBlob $uri $buffer.ToArray() 'text/markdown; charset=utf-8' -CreateFirst:$CreateBlobsFirst
         } finally {
             $stream.Dispose()
             $buffer.Dispose()

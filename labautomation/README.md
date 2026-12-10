@@ -813,22 +813,31 @@ the MicroHack validation deployment; trace ingestion remains unverified.
 
 Every new deployment emits local `[timing]` information-stream messages with
 UTC timestamps, stage names, resource group (when available), start/complete/
-failed events and elapsed seconds. After Bicep, the hook runs **baseline upload
-and indexing -> articles -> Lab 3 evaluations -> Lab 4 -> Lab 5** in order.
+failed events and elapsed seconds. After Bicep, the hook runs **baseline
+preparation -> articles -> Lab 3 evaluations -> Lab 4 -> Lab 5 -> baseline
+readiness checks**. For new deployments, Search indexes the baseline
+asynchronously while the other labs are prepared; no extra worker jobs or
+concurrent hosted builds are added. Existing-index repairs still run during
+readiness checks when an incomplete index is detected.
+All 100,000 tickets and the baseline query must still pass verification before
+any credentials are published. Standalone `provision-baseline.ps1` remains
+synchronous unless `-DeferIndexing` is supplied.
 Containers are created during Bicep, so an empty Lab 5 container does not imply
 an idle deployment while earlier labs are being prepared.
 
 Logs cover azd tool bootstrap, the shared Bicep deployment, each baseline shard,
-Search resource setup, indexing progress
-approximately every minute (including indexed item counts when reported),
-Lab 3 file uploads/readbacks and vector ingestion, Lab 4 dev/prod deployments
-and activation progress, and Lab 5 knowledge,
+Search resource setup, and indexing progress approximately every minute during
+readiness polling (including indexed item counts when reported).
+`baseline.prepare` measures uploads/setup, `baseline.readiness` measures the
+remaining blocking wait, and `baseline.indexing` elapsed time includes the
+overlap with other labs; it is not the exact server-side indexer duration.
+Logs also cover Lab 3 file uploads/readbacks and vector ingestion, Lab 4 dev/prod deployments
+and activation progress, and Lab 5 knowledge (separate blob and Search stages),
 Function remote build, MCP/toolbox, skills/Copilot, hosted build and evaluation
 setup. The optional Lab 6 AI-platform hook has a separate elapsed-time stage;
 Labs 1, 2 and 6 project/model infrastructure belongs to the shared Bicep stage,
 not independent lab deployments. Progress cadence excludes time inside HTTP
-requests/retries. These
-messages don't publish extra credential objects or log credential values,
+requests/retries. These messages don't publish extra credential objects or log credential values,
 tokens, file contents or request/response bodies, and send nothing to an
 external telemetry service. They don't change polling delays or retry policy.
 
@@ -851,7 +860,10 @@ job and keyed by scheme, host, port and token audience, not URL path. Child
 provisioning scripts inherit the deployment's pool registry, which is disposed
 when the snapshot job finishes, including on failure. Standalone scripts and
 separate PowerShell module scopes keep their own pools; no connections or
-credentials are shared between participant jobs. Each attempt obtains the
+credentials are shared between participant jobs. Lab 5 knowledge blob requests
+explicitly use the calling deployment's registry, including its final disposal,
+and the shared retry policy with a 300-second budget instead of silent fixed
+15-second authorization waits. Each attempt obtains the
 current Entra token and clears retained request headers, so conditional blob
 headers and MCP session headers cannot leak into subsequent requests.
 
@@ -875,10 +887,20 @@ elapsed time, next delay and selected Azure request IDs. Warnings omit query
 strings, bearer tokens and response bodies; terminal errors retain the response
 body for diagnosis.
 
+For resource groups with no resources in the pre-deployment inventory, uploads
+through `Publish-ProvisioningBlob` use **conditional PUT -> verification HEAD**
+instead of **HEAD -> conditional PUT -> verification HEAD**. HTTP 412 is
+reconciled by checking the existing blob's length, SHA-256 metadata and MD5;
+participant content is never overwritten. Existing-resource deployments retain
+the HEAD-first path, so matching blobs on rerun still cost only one request.
+The packaged article test verifies **34 requests for 17 initial uploads**
+instead of 51. Standalone upload scripts can opt in with `-CreateBlobsFirst`.
+
 Run the focused safety tests and a real, local TCP keep-alive comparison:
 
 ```powershell
 Invoke-Pester -Path .\tests\provisioning\Provisioning-Http.Tests.ps1,
+    .\tests\provisioning\Knowledge-Http.Tests.ps1,
     .\tests\provisioning\Provisioning-Http.Connection.Tests.ps1 -Output Detailed
 ```
 
@@ -887,7 +909,9 @@ HTTP/1.1 server, without Azure credentials or deployments. On PowerShell 7.7.1,
 40 requests used **40 ports without a session versus 1 pooled port (97.5%
 fewer)**. Twenty parallel workers making ten requests each used **200 versus
 20 ports (90% fewer)**. Reuse across ten child script stages also uses one
-connection. This measures connection churn, not peak concurrent sockets or AKS
+connection. The actual Lab 5 knowledge helper uses **1 source port for 48 GET
+requests instead of 48 unpooled ports (97.9% fewer)**. This measures connection
+churn, not peak concurrent sockets or AKS
 SNAT allocation; real savings depend on endpoint count, server keep-alive,
 idle timeouts, proxies and network failures. Reusing established HTTPS
 connections also avoids repeated TCP/TLS setup; the loopback benchmark does

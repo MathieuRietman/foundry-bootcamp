@@ -277,22 +277,23 @@ if ([string]::IsNullOrWhiteSpace($coreDeployment.LocationUsed)) {
     throw 'Foundry core deployment is missing required output Region. No credentials were published.'
 }
 
-$baselineIndexName = Invoke-ProvisioningStage 'baseline' {
+$createBlobsFirst = $resources.Count -eq 0
+$baselinePreparation = Invoke-ProvisioningStage 'baseline.prepare' {
     & (Join-Path $PSScriptRoot 'provision-baseline.ps1') `
         -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
         -ContainerName $coreDeployment.Outputs.StorageBaselineContainerName `
         -SubscriptionId $SubscriptionId `
         -ResourceGroupName $ResourceGroupName `
-        -SearchEndpoint $coreDeployment.Outputs.SearchEndpoint
+        -SearchEndpoint $coreDeployment.Outputs.SearchEndpoint -DeferIndexing -CreateBlobsFirst:$createBlobsFirst
 }
-if ([string]::IsNullOrWhiteSpace($baselineIndexName)) {
-    throw 'Baseline indexing did not return an index name. No credentials were published.'
+if ($baselinePreparation -isnot [hashtable]) {
+    throw 'Baseline preparation did not return readiness parameters. No credentials were published.'
 }
 
 Invoke-ProvisioningStage 'articles' {
     & (Join-Path $PSScriptRoot 'provision-articles.ps1') `
         -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
-        -ContainerName $coreDeployment.Outputs.StorageArticlesContainerName
+        -ContainerName $coreDeployment.Outputs.StorageArticlesContainerName -CreateBlobsFirst:$createBlobsFirst
 }
 
 $evals = Invoke-ProvisioningStage 'lab3.evaluations' {
@@ -301,7 +302,7 @@ $evals = Invoke-ProvisioningStage 'lab3.evaluations' {
         -ProjectResourceId $coreDeployment.Outputs.Lab3ProjectResourceId `
         -ChatDeploymentName $coreDeployment.Outputs.ChatDeploymentName `
         -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
-        -ContainerName $coreDeployment.Outputs.StorageEvalsContainerName
+        -ContainerName $coreDeployment.Outputs.StorageEvalsContainerName -CreateBlobsFirst:$createBlobsFirst
 }
 if ($evals -isnot [hashtable]) { throw 'Evaluation provisioning did not return its prepared assets. No credentials were published.' }
 foreach ($key in @('EvalsDatasetName', 'EvalsDatasetVersion', 'EvalsVectorStoreId', 'EvalsToolboxName',
@@ -334,7 +335,8 @@ if ($enableLab5) {
     $lab5Outputs.Region = $coreDeployment.LocationUsed
     $lab5Values = Invoke-ProvisioningStage 'lab5' {
         & (Join-Path $PSScriptRoot 'lab5\provision-lab5.ps1') `
-            -Outputs $lab5Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
+            -Outputs $lab5Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName `
+            -CreateBlobsFirst:$createBlobsFirst
     }
     if ($lab5Values -isnot [hashtable]) { throw 'Lab5 provisioning returned no verified outputs. No credentials were published.' }
     foreach ($key in @('Lab5SupportAgentName', 'Lab5SupportAgentVersion', 'Lab5CopilotAgentName',
@@ -350,6 +352,13 @@ if ($enableLab5) {
             throw "Lab5 provisioning is missing '$key'. No credentials were published."
         }
     }
+}
+
+$baselineIndexName = Invoke-ProvisioningStage 'baseline.readiness' {
+    & (Join-Path $PSScriptRoot 'wait-baseline.ps1') @baselinePreparation
+}
+if ([string]::IsNullOrWhiteSpace($baselineIndexName)) {
+    throw 'Baseline indexing did not return an index name. No credentials were published.'
 }
 
 $credentialValues = [ordered]@{

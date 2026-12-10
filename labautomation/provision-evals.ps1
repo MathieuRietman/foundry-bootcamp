@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$StorageAccountName,
     [Parameter(Mandatory = $true)]
-    [string]$ContainerName
+    [string]$ContainerName,
+    [switch]$CreateBlobsFirst
 )
 
 $ErrorActionPreference = 'Stop'
@@ -144,7 +145,7 @@ $metadata = @{ 'bootcamp-source-sha256' = Get-EvalsHash ([Text.Encoding]::UTF8.G
 
 $datasetUri = "https://$StorageAccountName.blob.core.windows.net/$ContainerName/evals/lab03-support-golden-jsonl-v2.jsonl"
 Invoke-ProvisioningStage 'lab3.dataset.upload' {
-    Publish-ProvisioningBlob $datasetUri $datasetBytes 'application/jsonl; charset=utf-8'
+    Publish-ProvisioningBlob $datasetUri $datasetBytes 'application/jsonl; charset=utf-8' -CreateFirst:$CreateBlobsFirst
 }
 $datasetDefinition = @{
     type = 'uri_file'

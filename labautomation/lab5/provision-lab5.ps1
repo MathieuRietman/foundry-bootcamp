@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][hashtable]$Outputs,
     [Parameter(Mandatory = $true)][string]$SubscriptionId,
-    [Parameter(Mandatory = $true)][string]$ResourceGroupName
+    [Parameter(Mandatory = $true)][string]$ResourceGroupName,
+    [switch]$CreateBlobsFirst
 )
 
 Set-StrictMode -Version Latest
@@ -295,7 +296,7 @@ function Sync-Lab5EvaluationDataset([hashtable]$Config) {
     if ($existing -and -not (Test-LabContains $existing $definition)) {
         throw 'Lab5 evaluation dataset lab5-support-golden-v2/1 differs; publish a new version instead of overwriting it.'
     }
-    Publish-ProvisioningBlob $blobUri $bytes 'application/jsonl; charset=utf-8'
+    Publish-ProvisioningBlob $blobUri $bytes 'application/jsonl; charset=utf-8' -CreateFirst:([bool]$Config['CREATE_BLOBS_FIRST'])
     if (-not $existing) { $null = Invoke-LabRequest $Config PATCH $uri $definition }
     return @{ Lab5EvaluationDatasetName = 'lab5-support-golden-v2'; Lab5EvaluationDatasetVersion = '1' }
 }
@@ -422,6 +423,8 @@ $config = @{
     EMBEDDING_MODEL_DEPLOYMENT_NAME = $Outputs.EmbeddingDeploymentName
     KNOWLEDGE_PUBLIC_ACCESS_APPROVED = 'true'
     VERIFY_LAB5 = $env:BOOTCAMP_VERIFY_LAB5 -ceq 'true'
+    CREATE_BLOBS_FIRST = [bool]$CreateBlobsFirst
+    PROVISIONING_HTTP_SESSIONS = $script:ProvisioningSessions
 }
 Assert-LabScope $config
 Invoke-ProvisioningStage 'lab5.guardrail' { Assert-SupportGuardrail $config }
@@ -445,7 +448,8 @@ try {
     $records = @(Get-Content -LiteralPath (Join-Path $work 'call-records\seed.json') -Raw | ConvertFrom-Json -AsHashtable)
     Invoke-ProvisioningStage 'lab5.call-records.upload' {
         Publish-ProvisioningBlob "$($config.AZURE_KNOWLEDGE_STORAGE_ENDPOINT)lab5-call-records/seed.json" `
-            ([IO.File]::ReadAllBytes((Join-Path $work 'call-records\seed.json'))) 'application/json; charset=utf-8'
+            ([IO.File]::ReadAllBytes((Join-Path $work 'call-records\seed.json'))) 'application/json; charset=utf-8' `
+            -CreateFirst:$CreateBlobsFirst
     }
     Invoke-ProvisioningStage 'lab5.knowledge' { Sync-LabKnowledgeBase $config }
 

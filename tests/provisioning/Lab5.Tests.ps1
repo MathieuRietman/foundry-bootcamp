@@ -4,7 +4,8 @@ BeforeAll {
     Import-Module (Join-Path $script:Lab5Root 'Lab5Deployment.psm1')
     Import-Module (Join-Path $script:Lab5Root 'KnowledgeDeployment.psm1')
     Import-Module (Join-Path $script:Lab5Root 'McpDeployment.psm1')
-    function Publish-ProvisioningBlob { param($Uri, $Bytes, $ContentType) }
+    function Publish-ProvisioningBlob { param($Uri, $Bytes, $ContentType, [switch]$CreateFirst) }
+    $script:CreateBlobsFirst = $false
     $tokens = $null
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile(

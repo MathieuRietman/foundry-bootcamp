@@ -124,9 +124,10 @@ Describe 'Workshop IT support article uploads' {
     }
 
     It 'uploads every supplied article byte-for-byte and reuses matching blobs on rerun' {
-        & $script:Articles -StorageAccountName stexample -ContainerName shared-articles
+        & $script:Articles -StorageAccountName stexample -ContainerName shared-articles -CreateBlobsFirst
         $state = $global:ProvisioningTestDataPlane
         $state.Blobs.Count | Should -Be 17
+        $state.Requests.Count | Should -Be 34
         $archive = [IO.Compression.ZipFile]::OpenRead(
             (Join-Path $PSScriptRoot '..\..\labautomation\dataset\it-support-articles.zip'))
         try {
@@ -1022,6 +1023,17 @@ $global:Lab4ProvisionInputs += $Outputs
         $indexer.parameters.configuration.firstLineContainsHeaders | Should -BeTrue
         $indexer.targetIndexName | Should -Be $indexName
         $state = $global:ProvisioningTestDataPlane
+        $requestOrder = @($state.Requests)
+        $indexerCreate = $requestOrder | Where-Object { $_.Method -eq 'Put' -and $_.Uri -match "/indexers\(" } |
+            Select-Object -First 1
+        $evalAgent = $requestOrder | Where-Object { $_.Method -eq 'Post' -and $_.Uri -like '*/agents/*/versions*' } |
+            Select-Object -First 1
+        $readiness = $requestOrder | Where-Object { $_.Uri -match '/search\.status\?' } | Select-Object -First 1
+        $indexerCreate | Should -Not -BeNullOrEmpty
+        $evalAgent | Should -Not -BeNullOrEmpty
+        $readiness | Should -Not -BeNullOrEmpty
+        [array]::IndexOf($requestOrder, $indexerCreate) | Should -BeLessThan ([array]::IndexOf($requestOrder, $evalAgent))
+        [array]::IndexOf($requestOrder, $evalAgent) | Should -BeLessThan ([array]::IndexOf($requestOrder, $readiness))
         $searchRequests = @($state.Requests | Where-Object { ([uri]$_.Uri).Host -eq 'srch.example.search.windows.net' })
         $searchRequests.Count | Should -BeGreaterThan 0
         @($searchRequests | Where-Object { ([uri]$_.Uri).Query -notmatch 'api-version=2026-10-01(?:&|$)' }).Count |
@@ -1102,6 +1114,16 @@ $global:Lab4ProvisionInputs += $Outputs
         { & $script:Hook @script:Inputs | ForEach-Object { $published.Add($_) } } |
             Should -Throw '*Search identity cannot read the baseline container*'
         $published.Count | Should -Be 0
+        $global:ProvisioningTestDataPlane.Foundry.agents.ContainsKey('bootcamp-support-agent') | Should -BeTrue
+    }
+
+    It 'keeps standalone baseline provisioning synchronous unless indexing is explicitly deferred' {
+        $result = & (Join-Path $PSScriptRoot '..\..\labautomation\provision-baseline.ps1') `
+            -StorageAccountName stexample -ContainerName shared-baseline -SubscriptionId sub `
+            -ResourceGroupName participant -SearchEndpoint 'https://srch.example.search.windows.net'
+        $result | Should -Be 'bootcamp-baseline-v1'
+        @($global:ProvisioningTestDataPlane.Requests | Where-Object { $_.Uri -match '/search\.status\?' }).Count |
+            Should -Be 1
     }
 
     It 'recovers from a transient indexer failure with only item-level diagnostics' {
@@ -1155,6 +1177,7 @@ $global:Lab4ProvisionInputs += $Outputs
 
     It 'does not recreate a missing indexer over a populated baseline index on rerun' {
         & $script:Hook @script:Inputs | Out-Null
+        Mock Get-AzResource { @{ ResourceType = 'Microsoft.Search/searchServices'; Name = 'srch-example' } }
         $state = $global:ProvisioningTestDataPlane
         $state.Search.indexers.Remove('bootcamp-baseline-v1-indexer')
         $state.Search.indexes['bootcamp-baseline-v1'].fields += @{
@@ -1214,6 +1237,7 @@ $global:Lab4ProvisionInputs += $Outputs
         @{ Resource = 'legacy data source'; Message = '*datasources*incompatible*not overwritten*' }
     ) {
         & $script:Hook @script:Inputs | Out-Null
+        Mock Get-AzResource { @{ ResourceType = 'Microsoft.Search/searchServices'; Name = 'srch-example' } }
         $state = $global:ProvisioningTestDataPlane
         if ($Resource -eq 'blob') {
             $state.Blobs['/shared-baseline/dataset-v1/part-000.csv'].Hash = 'participant-edited'

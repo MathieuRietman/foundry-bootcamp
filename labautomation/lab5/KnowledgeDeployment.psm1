@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Lab5Deployment.psm1')
+. (Join-Path $PSScriptRoot '..\provisioning-http.ps1')
 $script:Root = Split-Path $PSScriptRoot -Parent
 $script:Api = '2026-11-01-preview'
 $script:Sources = @(
@@ -45,19 +46,18 @@ function Invoke-KnowledgeBlob {
     $url = "$($Config.AZURE_KNOWLEDGE_STORAGE_ENDPOINT.TrimEnd('/'))/$($Document.container)"
     if ($Document.name) { $url += "/$([Uri]::EscapeDataString($Document.name))" }
     if ($Document['query']) { $url += "?$($Document.query)" }
-    $deadline = (Get-Date).AddMinutes(5)
-    do {
-        $options = @{ Uri = $url; Method = $Method; Headers = $Headers; SkipHttpErrorCheck = $true; TimeoutSec = 120 }
-        $options.Headers = $Headers.Clone()
-        $options.Headers['x-ms-date'] = [DateTime]::UtcNow.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
-        if ($null -ne $Body) { $options.Body = $Body; $options.ContentType = 'text/plain; charset=utf-8' }
-        $response = Invoke-WebRequest @options
-        $status = [int]$response.StatusCode
-        if ($status -eq 404 -and $AllowMissing) { return $null }
-        if ($status -ge 200 -and $status -lt 300) { return $response }
-        if ($status -in 401,403 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 15; continue }
-        throw "Knowledge Blob $Method failed: HTTP $status."
-    } while ($true)
+    if ($Config.ContainsKey('PROVISIONING_HTTP_SESSIONS')) {
+        $script:ProvisioningSessions = $Config.PROVISIONING_HTTP_SESSIONS
+    }
+    $options = @{
+        Uri = $url; Method = $Method; Headers = $Headers.Clone()
+        ResourceUrl = 'https://storage.azure.com/'; RetryTimeoutSec = 300
+        AcceptStatus = $(if ($AllowMissing) { @(404) } else { @() })
+    }
+    if ($null -ne $Body) { $options.Body = $Body; $options.ContentType = 'text/plain; charset=utf-8' }
+    $response = Invoke-ProvisioningRequest @options
+    if ($response.StatusCode -eq 404) { return $null }
+    return $response
 }
 
 function Get-LabDocumentStorage {
@@ -83,9 +83,7 @@ function Sync-LabDocuments {
     if ($storage.properties.publicNetworkAccess -ne 'Enabled' -or $storage.properties.networkAcls.defaultAction -ne 'Allow') {
         throw 'Document upload requires the approved public Entra-only document endpoint.'
     }
-    $token = Invoke-LabCli az @('account', 'get-access-token', '--subscription', $Config.AZURE_SUBSCRIPTION_ID,
-        '--resource', 'https://storage.azure.com/', '--query', 'accessToken', '-o', 'tsv')
-    $headers = @{ Authorization = "Bearer $token"; 'x-ms-version' = '2023-11-03' }
+    $headers = @{ 'x-ms-version' = '2023-11-03' }
     $documents = Get-KnowledgeDocuments -Root $Config.Lab5AssetRoot
     foreach ($source in $script:Sources) {
         $listing = Invoke-KnowledgeBlob $Config GET @{
@@ -173,7 +171,11 @@ function Sync-LabKnowledgeContent {
     if ([string]::IsNullOrWhiteSpace($Config['JUDGE_MODEL_DEPLOYMENT_NAME'])) {
         throw 'Knowledge retrieval requires the configured judge model deployment.'
     }
-    $uploaded = Sync-LabDocuments $Config
+    $uploaded = Invoke-ProvisioningStage 'lab5.knowledge.blobs' { Sync-LabDocuments $Config }
+    Invoke-ProvisioningStage 'lab5.knowledge.search' { Sync-LabKnowledgeSearch $Config $uploaded }
+}
+
+function Sync-LabKnowledgeSearch([hashtable]$Config, [hashtable]$Uploaded) {
     foreach ($source in $script:Sources) {
         $desired = New-LabKnowledgeSource $Config $source
         $url = "$($Config.AZURE_SEARCH_ENDPOINT)/knowledgesources/$($source.name)?api-version=$script:Api"

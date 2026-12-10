@@ -55,6 +55,57 @@ Describe 'Provisioning stage timing' {
     }
 }
 
+Describe 'Conditional initial blob uploads' {
+    BeforeEach {
+        $script:Bytes = [Text.Encoding]::UTF8.GetBytes('reviewed content')
+        $script:BlobUri = 'https://storage.example/container/article.md'
+        $script:BlobHeaders = @{
+            'Content-Length' = $script:Bytes.Length
+            'Content-MD5' = [Convert]::ToBase64String([Security.Cryptography.MD5]::HashData($script:Bytes))
+            'x-ms-meta-sha256' = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($script:Bytes)).ToLowerInvariant()
+        }
+        $script:BlobMethods = [Collections.Generic.List[string]]::new()
+        Mock Invoke-ProvisioningRequest {
+            $script:BlobMethods.Add($Method)
+            @{ StatusCode = $(if ($Method -eq 'Put') { 201 } else { 200 }); Headers = $script:BlobHeaders }
+        }
+    }
+
+    It 'uses two requests for a new blob while retaining conditional create and full verification' {
+        @(Publish-ProvisioningBlob $script:BlobUri $script:Bytes 'text/plain' -CreateFirst).Count | Should -Be 0
+        @($script:BlobMethods) | Should -Be @('Put', 'Head')
+        Should -Invoke Invoke-ProvisioningRequest -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Put' -and $Headers['If-None-Match'] -eq '*' -and
+                $Headers['Content-MD5'] -eq $script:BlobHeaders['Content-MD5'] -and 412 -in $AcceptStatus
+        }
+    }
+
+    It 'uses only a HEAD for a matching blob on the normal rerun path' {
+        Publish-ProvisioningBlob $script:BlobUri $script:Bytes 'text/plain'
+        @($script:BlobMethods) | Should -Be @('Head')
+    }
+
+    It 'reconciles an existing blob after a conditional-create conflict without overwriting it' {
+        Mock Invoke-ProvisioningRequest {
+            $script:BlobMethods.Add($Method)
+            @{ StatusCode = $(if ($Method -eq 'Put') { 412 } else { 200 }); Headers = $script:BlobHeaders }
+        }
+        Publish-ProvisioningBlob $script:BlobUri $script:Bytes 'text/plain' -CreateFirst
+        @($script:BlobMethods) | Should -Be @('Put', 'Head')
+    }
+
+    It 'rejects mismatching <Header> after the initial create attempt' -ForEach @(
+        @{ Header = 'Content-Length' }
+        @{ Header = 'Content-MD5' }
+        @{ Header = 'x-ms-meta-sha256' }
+    ) {
+        $script:BlobHeaders[$Header] = $(if ($Header -eq 'Content-Length') { 999 } else { 'different' })
+        { Publish-ProvisioningBlob $script:BlobUri $script:Bytes 'text/plain' -CreateFirst } |
+            Should -Throw '*different content*not overwritten*'
+        @($script:BlobMethods) | Should -Be @('Put', 'Head')
+    }
+}
+
 Describe 'Foundry endpoint routing propagation' {
     BeforeEach {
         Mock Get-AzAccessToken { @{ Token = 'test-token' } }
