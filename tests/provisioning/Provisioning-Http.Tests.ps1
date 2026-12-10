@@ -3,6 +3,58 @@ BeforeAll {
     function Get-AzAccessToken { param($ResourceUrl) }
 }
 
+Describe 'Provisioning stage timing' {
+    BeforeEach {
+        $script:PreviousTiming = $env:BOOTCAMP_PROVISIONING_TIMING
+        $env:BOOTCAMP_PROVISIONING_TIMING = $null
+        Mock Write-Information {}
+    }
+
+    AfterEach {
+        $env:BOOTCAMP_PROVISIONING_TIMING = $script:PreviousTiming
+    }
+
+    It 'logs UTC start and elapsed completion by default without changing success-stream results' {
+        $expected = @{ id = 'prepared-assets'; value = 'not-for-logging' }
+        $actual = @(Invoke-ProvisioningStage 'test.assets' { $expected })
+        $actual | Should -HaveCount 1
+        [object]::ReferenceEquals($actual[0], $expected) | Should -BeTrue
+        Should -Invoke Write-Information -Times 1 -Exactly -ParameterFilter {
+            $MessageData -match '^\[timing\] \d{4}-\d\d-\d\dT.*Z stage=test.assets event=start' -and
+                $InformationAction -eq 'Continue'
+        }
+        Should -Invoke Write-Information -Times 1 -Exactly -ParameterFilter {
+            $MessageData -match 'stage=test.assets event=complete.*elapsed=\d+\.\ds'
+        }
+        Should -Invoke Write-Information -Times 0 -ParameterFilter { $MessageData -match 'not-for-logging' }
+    }
+
+    It 'can be disabled without suppressing the work or its output' {
+        $env:BOOTCAMP_PROVISIONING_TIMING = 'false'
+        Invoke-ProvisioningStage 'test.disabled' { 'still-executed' } | Should -Be 'still-executed'
+        Should -Invoke Write-Information -Times 0
+    }
+
+    It 'logs the failed stage and preserves the original error without logging its contents' {
+        { Invoke-ProvisioningStage 'test.failed' { throw 'original-test-error' } } |
+            Should -Throw '*original-test-error*'
+        Should -Invoke Write-Information -Times 1 -Exactly -ParameterFilter {
+            $MessageData -match 'stage=test.failed event=failed.*elapsed='
+        }
+        Should -Invoke Write-Information -Times 0 -ParameterFilter {
+            $MessageData -match 'event=complete|original-test-error'
+        }
+    }
+
+    It 'includes progress counts and the resource group when available' {
+        $ResourceGroupName = 'timing-test-scope'
+        Write-ProvisioningTiming 'baseline.indexing' progress -ElapsedSeconds 60.5 -Detail 'documents=10000 next-poll=20s'
+        Should -Invoke Write-Information -Times 1 -Exactly -ParameterFilter {
+            $MessageData -like '*stage=baseline.indexing event=progress scope=timing-test-scope elapsed=60.5s documents=10000 next-poll=20s'
+        }
+    }
+}
+
 Describe 'Foundry endpoint routing propagation' {
     BeforeEach {
         Mock Get-AzAccessToken { @{ Token = 'test-token' } }

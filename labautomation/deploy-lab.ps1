@@ -51,6 +51,8 @@ if (-not $env:BOOTCAMP_CONTENT_SNAPSHOT) {
     return
 }
 
+. (Join-Path $PSScriptRoot 'provisioning-http.ps1')
+
 $regions = @($PreferredLocation | ForEach-Object { $_ -split ',' } |
     ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 if ($regions.Count -eq 0) {
@@ -68,8 +70,10 @@ if ($enableLab5) {
     }
 }
 if ($enableLab4 -or $enableLab5) {
-    . (Join-Path $PSScriptRoot 'azd-bootstrap.ps1')
-    Initialize-BootcampAzd
+    Invoke-ProvisioningStage 'tools.azd.bootstrap' {
+        . (Join-Path $PSScriptRoot 'azd-bootstrap.ps1')
+        Initialize-BootcampAzd
+    }
 }
 if ($DeploymentType -eq 'subscription') {
     $stableHash = Get-MhhStableHash ($AllowedEntraUserIds | Sort-Object -Unique) -Length 24
@@ -166,6 +170,8 @@ $parameters = @{
     existingFunctionAppTags = $existingFunctionAppTags
 }
 
+$coreTimer = [Diagnostics.Stopwatch]::StartNew()
+Write-ProvisioningTiming 'core.bicep' start -Detail "Shared infrastructure and projects; labs=1,2,3,6 lab4=$enableLab4 lab5=$enableLab5"
 # The MicroHack helper can delete the entire RG on recycle, including same-region retries.
 if ($env:BOOTCAMP_ORGANIZER_INITIAL_PROVISIONING -ceq 'true' -and $resources.Count -eq 0) {
     if ($group) {
@@ -243,6 +249,9 @@ if ($env:BOOTCAMP_ORGANIZER_INITIAL_PROVISIONING -ceq 'true' -and $resources.Cou
     $coreDeployment = @{ LocationUsed = $group.Location; Outputs = $outputs }
 }
 
+Write-ProvisioningTiming 'core.bicep' complete -ElapsedSeconds $coreTimer.Elapsed.TotalSeconds `
+    -Detail 'Post-Bicep data-plane preparation starts now.'
+
 $requiredOutputs = @(
     'Lab1ProjectEndpoint', 'Lab2ProjectEndpoint', 'Lab3ProjectEndpoint', 'Lab3ProjectResourceId',
     'Lab6ProjectEndpoint', 'Lab6ProjectResourceId', 'ChatDeploymentName', 'EmbeddingDeploymentName',
@@ -268,26 +277,32 @@ if ([string]::IsNullOrWhiteSpace($coreDeployment.LocationUsed)) {
     throw 'Foundry core deployment is missing required output Region. No credentials were published.'
 }
 
-$baselineIndexName = & (Join-Path $PSScriptRoot 'provision-baseline.ps1') `
-    -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
-    -ContainerName $coreDeployment.Outputs.StorageBaselineContainerName `
-    -SubscriptionId $SubscriptionId `
-    -ResourceGroupName $ResourceGroupName `
-    -SearchEndpoint $coreDeployment.Outputs.SearchEndpoint
+$baselineIndexName = Invoke-ProvisioningStage 'baseline' {
+    & (Join-Path $PSScriptRoot 'provision-baseline.ps1') `
+        -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
+        -ContainerName $coreDeployment.Outputs.StorageBaselineContainerName `
+        -SubscriptionId $SubscriptionId `
+        -ResourceGroupName $ResourceGroupName `
+        -SearchEndpoint $coreDeployment.Outputs.SearchEndpoint
+}
 if ([string]::IsNullOrWhiteSpace($baselineIndexName)) {
     throw 'Baseline indexing did not return an index name. No credentials were published.'
 }
 
-& (Join-Path $PSScriptRoot 'provision-articles.ps1') `
-    -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
-    -ContainerName $coreDeployment.Outputs.StorageArticlesContainerName
+Invoke-ProvisioningStage 'articles' {
+    & (Join-Path $PSScriptRoot 'provision-articles.ps1') `
+        -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
+        -ContainerName $coreDeployment.Outputs.StorageArticlesContainerName
+}
 
-$evals = & (Join-Path $PSScriptRoot 'provision-evals.ps1') `
-    -ProjectEndpoint $coreDeployment.Outputs.Lab3ProjectEndpoint `
-    -ProjectResourceId $coreDeployment.Outputs.Lab3ProjectResourceId `
-    -ChatDeploymentName $coreDeployment.Outputs.ChatDeploymentName `
-    -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
-    -ContainerName $coreDeployment.Outputs.StorageEvalsContainerName
+$evals = Invoke-ProvisioningStage 'lab3.evaluations' {
+    & (Join-Path $PSScriptRoot 'provision-evals.ps1') `
+        -ProjectEndpoint $coreDeployment.Outputs.Lab3ProjectEndpoint `
+        -ProjectResourceId $coreDeployment.Outputs.Lab3ProjectResourceId `
+        -ChatDeploymentName $coreDeployment.Outputs.ChatDeploymentName `
+        -StorageAccountName $coreDeployment.Outputs.StorageAccountName `
+        -ContainerName $coreDeployment.Outputs.StorageEvalsContainerName
+}
 if ($evals -isnot [hashtable]) { throw 'Evaluation provisioning did not return its prepared assets. No credentials were published.' }
 foreach ($key in @('EvalsDatasetName', 'EvalsDatasetVersion', 'EvalsVectorStoreId', 'EvalsToolboxName',
     'EvalsToolboxVersion', 'EvalsAgentName', 'EvalsAgentVersion')) {
@@ -300,8 +315,10 @@ $lab4Values = @{}
 if ($enableLab4) {
     $lab4Outputs = $coreDeployment.Outputs.Clone()
     $lab4Outputs.Region = $coreDeployment.LocationUsed
-    $lab4Values = & (Join-Path $PSScriptRoot 'lab4\provision-lab4.ps1') `
-        -Outputs $lab4Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
+    $lab4Values = Invoke-ProvisioningStage 'lab4' {
+        & (Join-Path $PSScriptRoot 'lab4\provision-lab4.ps1') `
+            -Outputs $lab4Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
+    }
     if ($lab4Values -isnot [hashtable]) { throw 'Lab4 provisioning returned no verified outputs. No credentials were published.' }
     foreach ($key in @('Lab4DevProjectEndpoint', 'Lab4DevProjectResourceId', 'Lab4DevAgentName', 'Lab4DevBaselineVersion',
         'Lab4ProdProjectEndpoint', 'Lab4ProdProjectResourceId', 'Lab4ProdAgentName', 'Lab4ProdBaselineVersion')) {
@@ -315,8 +332,10 @@ $lab5Values = @{}
 if ($enableLab5) {
     $lab5Outputs = $coreDeployment.Outputs.Clone()
     $lab5Outputs.Region = $coreDeployment.LocationUsed
-    $lab5Values = & (Join-Path $PSScriptRoot 'lab5\provision-lab5.ps1') `
-        -Outputs $lab5Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
+    $lab5Values = Invoke-ProvisioningStage 'lab5' {
+        & (Join-Path $PSScriptRoot 'lab5\provision-lab5.ps1') `
+            -Outputs $lab5Outputs -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
+    }
     if ($lab5Values -isnot [hashtable]) { throw 'Lab5 provisioning returned no verified outputs. No credentials were published.' }
     foreach ($key in @('Lab5SupportAgentName', 'Lab5SupportAgentVersion', 'Lab5CopilotAgentName',
         'Lab5CopilotAgentVersion', 'Lab5CopilotChatDeploymentName',
@@ -353,6 +372,7 @@ $credentialValues = [ordered]@{
 foreach ($key in $evals.Keys) { $credentialValues[$key] = $evals[$key] }
 foreach ($key in ($lab4Values.Keys | Sort-Object)) { $credentialValues[$key] = $lab4Values[$key] }
 foreach ($key in $lab5Values.Keys) { $credentialValues[$key] = $lab5Values[$key] }
+Write-ProvisioningTiming 'credentials' complete -Detail "Publishing $($credentialValues.Count) verified values; values are not logged."
 foreach ($name in $credentialValues.Keys) {
     @{ HackboxCredential = @{ name = $name; value = $credentialValues[$name] } }
 }
@@ -362,8 +382,10 @@ foreach ($name in $credentialValues.Keys) {
 $aiPlatformHook = Join-Path $PSScriptRoot 'ai-platform\connect-ai-platform.ps1'
 if (Test-Path -LiteralPath $aiPlatformHook -PathType Leaf) {
     try {
-        $null = & $aiPlatformHook -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName `
-            -ProjectResourceId $coreDeployment.Outputs.Lab6ProjectResourceId
+        $null = Invoke-ProvisioningStage 'lab6.ai-platform' {
+            & $aiPlatformHook -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName `
+                -ProjectResourceId $coreDeployment.Outputs.Lab6ProjectResourceId
+        }
     } catch {
         Write-Warning "The optional AI platform was not connected: $($_.Exception.Message)"
     }

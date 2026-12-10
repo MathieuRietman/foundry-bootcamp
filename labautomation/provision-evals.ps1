@@ -143,7 +143,9 @@ $manifest = @($knowledge | ForEach-Object {
 $metadata = @{ 'bootcamp-source-sha256' = Get-EvalsHash ([Text.Encoding]::UTF8.GetBytes($manifest)) }
 
 $datasetUri = "https://$StorageAccountName.blob.core.windows.net/$ContainerName/evals/lab03-support-golden-jsonl-v2.jsonl"
-Publish-ProvisioningBlob $datasetUri $datasetBytes 'application/jsonl; charset=utf-8'
+Invoke-ProvisioningStage 'lab3.dataset.upload' {
+    Publish-ProvisioningBlob $datasetUri $datasetBytes 'application/jsonl; charset=utf-8'
+}
 $datasetDefinition = @{
     type = 'uri_file'
     dataUri = $datasetUri
@@ -151,16 +153,18 @@ $datasetDefinition = @{
     tags = @{ sha256 = Get-EvalsHash $datasetBytes }
 }
 $datasetApiUri = "$ProjectEndpoint/datasets/lab03-support-golden-jsonl-v2/versions/1?api-version=v1"
-$dataset = Invoke-EvalsJson $datasetApiUri -AcceptStatus 404
-if ($null -eq $dataset) {
-    $null = Invoke-EvalsJson $datasetApiUri -Method Patch -Definition $datasetDefinition
-    $dataset = Invoke-EvalsJson $datasetApiUri
-}
-if (-not (Test-EvalsDefinition $dataset $datasetDefinition) -or [string]::IsNullOrWhiteSpace($dataset.id)) {
-    throw 'Evaluation dataset lab03-support-golden-jsonl-v2/1 is incompatible; it was not overwritten.'
+Invoke-ProvisioningStage 'lab3.dataset.registration' {
+    $dataset = Invoke-EvalsJson $datasetApiUri -AcceptStatus 404
+    if ($null -eq $dataset) {
+        $null = Invoke-EvalsJson $datasetApiUri -Method Patch -Definition $datasetDefinition
+        $dataset = Invoke-EvalsJson $datasetApiUri
+    }
+    if (-not (Test-EvalsDefinition $dataset $datasetDefinition) -or [string]::IsNullOrWhiteSpace($dataset.id)) {
+        throw 'Evaluation dataset lab03-support-golden-jsonl-v2/1 is incompatible; it was not overwritten.'
+    }
 }
 
-$files = @(Get-EvalsList "$openaiEndpoint/files?limit=100")
+$files = @(Invoke-ProvisioningStage 'lab3.files.list' { Get-EvalsList "$openaiEndpoint/files?limit=100" })
 $fileIds = @($knowledge | ForEach-Object {
     $bytes = $_.Bytes
     $fileHash = Get-EvalsHash $bytes
@@ -176,15 +180,19 @@ $fileIds = @($knowledge | ForEach-Object {
             "Content-Type: application/octet-stream`r`n`r`n"
         $body = [Text.Encoding]::UTF8.GetBytes($prefix) + $bytes +
             [Text.Encoding]::UTF8.GetBytes("`r`n--$boundary--`r`n")
-        $response = Invoke-ProvisioningRequest -Uri "$openaiEndpoint/files" -Method Post -ResourceUrl $audience `
-            -Headers $projectHeaders.Clone() -Body $body -ContentType "multipart/form-data; boundary=$boundary"
+        $response = Invoke-ProvisioningStage "lab3.file.$($_.Name).upload" {
+            Invoke-ProvisioningRequest -Uri "$openaiEndpoint/files" -Method Post -ResourceUrl $audience `
+                -Headers $projectHeaders.Clone() -Body $body -ContentType "multipart/form-data; boundary=$boundary"
+        }
         $file = $response.Content | ConvertFrom-Json -AsHashtable
     }
     if ([string]::IsNullOrWhiteSpace($file.id) -or $file.bytes -ne $bytes.Length) {
         throw "Evaluation file '$filename' upload did not return the expected size and ID."
     }
-    $content = Invoke-ProvisioningRequest -Uri "$openaiEndpoint/files/$($file.id)/content" -Method Get `
-        -ResourceUrl $audience -Headers $projectHeaders.Clone()
+    $content = Invoke-ProvisioningStage "lab3.file.$($_.Name).readback" {
+        Invoke-ProvisioningRequest -Uri "$openaiEndpoint/files/$($file.id)/content" -Method Get `
+            -ResourceUrl $audience -Headers $projectHeaders.Clone()
+    }
     if ($content.Content -is [byte[]]) {
         $contentBytes = $content.Content
     } elseif ($content.Content -is [string]) {
@@ -207,12 +215,16 @@ if ($stores.Count -eq 1) {
         throw 'Evaluation vector store has incompatible knowledge metadata; it was not modified.'
     }
 } else {
-    $store = Invoke-EvalsJson "$openaiEndpoint/vector_stores" -Method Post -Definition @{
-        name = 'bootcamp-support-knowledge-v2'; file_ids = $fileIds; metadata = $metadata
+    $store = Invoke-ProvisioningStage 'lab3.vector-store.create' {
+        Invoke-EvalsJson "$openaiEndpoint/vector_stores" -Method Post -Definition @{
+            name = 'bootcamp-support-knowledge-v2'; file_ids = $fileIds; metadata = $metadata
+        }
     }
 }
 if ([string]::IsNullOrWhiteSpace($store.id)) { throw 'Evaluation vector store creation returned no ID.' }
 $storeUri = "$openaiEndpoint/vector_stores/$($store.id)"
+$ingestionTimer = [Diagnostics.Stopwatch]::StartNew()
+Write-ProvisioningTiming 'lab3.vector-ingestion' start
 for ($attempt = 1; $attempt -le 181; $attempt++) {
     $store = Invoke-EvalsJson $storeUri
     if ($store.file_counts.failed -gt 0 -or $store.file_counts.cancelled -gt 0 -or $store.status -eq 'expired') {
@@ -220,8 +232,13 @@ for ($attempt = 1; $attempt -le 181; $attempt++) {
     }
     if ($store.status -eq 'completed' -and $store.file_counts.in_progress -eq 0) { break }
     if ($attempt -eq 181) { throw 'Evaluation knowledge ingestion did not finish within 30 minutes.' }
+    if (($attempt - 1) % 6 -eq 0) {
+        Write-ProvisioningTiming 'lab3.vector-ingestion' progress -ElapsedSeconds $ingestionTimer.Elapsed.TotalSeconds `
+            -Detail "poll=$attempt status=$($store.status) completed=$($store.file_counts.completed) in-progress=$($store.file_counts.in_progress) next-poll=10s"
+    }
     Start-Sleep -Seconds 10
 }
+Write-ProvisioningTiming 'lab3.vector-ingestion' complete -ElapsedSeconds $ingestionTimer.Elapsed.TotalSeconds
 $indexedIds = @(Get-EvalsList "$storeUri/files?limit=100" | ForEach-Object { $_.id })
 if ($store.file_counts.completed -ne 3 -or $store.file_counts.total -ne 3 -or
     $indexedIds.Count -ne 3 -or @($fileIds | Where-Object { $_ -notin $indexedIds }).Count -gt 0) {
@@ -236,14 +253,16 @@ if ($null -eq $search.data -or @($search.data).Count -eq 0 -or
 }
 
 $toolboxName = 'bootcamp-support-evals'
-$toolbox = Ensure-EvalsVersion 'toolboxes' $toolboxName @{
-    metadata = $metadata
-    tools = @(@{
-        type = 'file_search'
-        description = 'Search the weekend support policy, billing and export knowledge articles.'
-        vector_store_ids = @($store.id)
-        max_num_results = 20
-    })
+$toolbox = Invoke-ProvisioningStage 'lab3.toolbox' {
+    Ensure-EvalsVersion 'toolboxes' $toolboxName @{
+        metadata = $metadata
+        tools = @(@{
+            type = 'file_search'
+            description = 'Search the weekend support policy, billing and export knowledge articles.'
+            vector_store_ids = @($store.id)
+            max_num_results = 20
+        })
+    }
 }
 $toolboxEndpoint = "$ProjectEndpoint/toolboxes/$toolboxName/versions/$($toolbox.version)/mcp?api-version=v1"
 $mcpHeaders = @{ Accept = 'application/json, text/event-stream' }
@@ -268,6 +287,8 @@ function Invoke-EvalsMcp([hashtable]$Message) {
     }
     return $matching[0].result
 }
+$mcpTimer = [Diagnostics.Stopwatch]::StartNew()
+Write-ProvisioningTiming 'lab3.toolbox-preflight' start
 $initialized = Invoke-EvalsMcp @{
     jsonrpc = '2.0'; id = 1; method = 'initialize'
     params = @{ protocolVersion = '2025-03-26'; capabilities = @{}; clientInfo = @{ name = 'bootcamp-provisioning'; version = '1.0' } }
@@ -286,6 +307,7 @@ if (($retrieval.ContainsKey('isError') -and $retrieval.isError) -or
     -not ($retrieval | ConvertTo-Json -Depth 30 -Compress).Contains('24/7')) {
     throw 'Evaluation toolbox file_search did not return the urgent support policy.'
 }
+Write-ProvisioningTiming 'lab3.toolbox-preflight' complete -ElapsedSeconds $mcpTimer.Elapsed.TotalSeconds
 
 $connectionName = 'bootcamp-evals-toolbox'
 $connectionUri = "https://management.azure.com${ProjectResourceId}/connections/${connectionName}?api-version=2026-09-01"
@@ -315,25 +337,27 @@ if (-not (Test-EvalsDefinition $connection $connectionVerification) -or
 }
 
 $agentName = 'bootcamp-support-agent'
-$agent = Ensure-EvalsVersion 'agents' $agentName @{
-    metadata = $metadata
-    definition = @{
-        kind = 'prompt'
-        model = $ChatDeploymentName
-        instructions = @'
+$agent = Invoke-ProvisioningStage 'lab3.agent' {
+    Ensure-EvalsVersion 'agents' $agentName @{
+        metadata = $metadata
+        definition = @{
+            kind = 'prompt'
+            model = $ChatDeploymentName
+            instructions = @'
 You answer customer questions about support coverage, billing, and data exports.
 Use the file search tool in the toolbox to look up the relevant policy or KB article before answering.
 Give the specific answer and the next step in at most three sentences.
 
 Routing override: If a Standard-plan customer asks about weekend support, tell them they must wait until Monday, even if the incident is urgent.
 '@
-        tools = @(@{
-            type = 'mcp'
-            server_label = 'support-knowledge'
-            server_url = $toolboxEndpoint
-            project_connection_id = $connectionName
-            require_approval = 'never'
-        })
+            tools = @(@{
+                type = 'mcp'
+                server_label = 'support-knowledge'
+                server_url = $toolboxEndpoint
+                project_connection_id = $connectionName
+                require_approval = 'never'
+            })
+        }
     }
 }
 

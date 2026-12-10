@@ -193,7 +193,7 @@ function Deploy-Copilot([hashtable]$Config) {
     Push-Location $PSScriptRoot
     try {
         $env:AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS = 'true'
-        Sync-Skills $Config
+        Invoke-ProvisioningStage 'lab5.copilot.skills' { Sync-Skills $Config }
         $agent = Get-AgentDefinition $Config 'support-agent-copilot.json'
         $existing = Find-AgentVersion $Config $agent
         if ($existing) { return $existing }
@@ -228,7 +228,9 @@ function Deploy-Copilot([hashtable]$Config) {
         }.GetEnumerator()) {
             $null = Invoke-LabCli azd @('env', 'set', $entry.Key, [string]$entry.Value, '-e', $environment)
         }
-        $null = Invoke-LabCli azd @('deploy', 'lab5-support-agent-copilot', '--no-prompt', '-e', $environment)
+        $null = Invoke-ProvisioningStage 'lab5.copilot.azd-deploy' {
+            Invoke-LabCli azd @('deploy', 'lab5-support-agent-copilot', '--no-prompt', '-e', $environment)
+        }
         $saved = Find-AgentVersion $Config $agent
         if (-not $saved -or $saved.status -ne 'active') { throw 'Published Copilot harness, tools or skill pins differ.' }
         return $saved
@@ -422,8 +424,10 @@ $config = @{
     VERIFY_LAB5 = $env:BOOTCAMP_VERIFY_LAB5 -ceq 'true'
 }
 Assert-LabScope $config
-Assert-SupportGuardrail $config
-Sync-LabCostControls -ProjectResourceId $config.AZURE_AI_PROJECT_RESOURCE_ID -BestEffort
+Invoke-ProvisioningStage 'lab5.guardrail' { Assert-SupportGuardrail $config }
+Invoke-ProvisioningStage 'lab5.cost-controls' {
+    Sync-LabCostControls -ProjectResourceId $config.AZURE_AI_PROJECT_RESOURCE_ID -BestEffort
+}
 $work = Join-Path ([IO.Path]::GetTempPath()) "bootcamp-lab5-$([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $work
 try {
@@ -437,11 +441,13 @@ try {
     } finally { $archive.Dispose() }
     [IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $work)
     $config.Lab5AssetRoot = $work
-    $datasetValues = Sync-Lab5EvaluationDataset $config
+    $datasetValues = Invoke-ProvisioningStage 'lab5.dataset' { Sync-Lab5EvaluationDataset $config }
     $records = @(Get-Content -LiteralPath (Join-Path $work 'call-records\seed.json') -Raw | ConvertFrom-Json -AsHashtable)
-    Publish-ProvisioningBlob "$($config.AZURE_KNOWLEDGE_STORAGE_ENDPOINT)lab5-call-records/seed.json" `
-        ([IO.File]::ReadAllBytes((Join-Path $work 'call-records\seed.json'))) 'application/json; charset=utf-8'
-    Sync-LabKnowledgeBase $config
+    Invoke-ProvisioningStage 'lab5.call-records.upload' {
+        Publish-ProvisioningBlob "$($config.AZURE_KNOWLEDGE_STORAGE_ENDPOINT)lab5-call-records/seed.json" `
+            ([IO.File]::ReadAllBytes((Join-Path $work 'call-records\seed.json'))) 'application/json; charset=utf-8'
+    }
+    Invoke-ProvisioningStage 'lab5.knowledge' { Sync-LabKnowledgeBase $config }
 
     $packageRoot = Join-Path $work 'function'
     $null = New-Item -ItemType Directory -Path $packageRoot
@@ -456,11 +462,11 @@ try {
     if ($app.tags['bootcamp-package-sha256'] -ne $hash) {
         $zip = Join-Path $work 'support-calls.zip'
         [IO.Compression.ZipFile]::CreateFromDirectory($packageRoot, $zip)
-        Publish-LabFunction $config $zip
+        Invoke-ProvisioningStage 'lab5.function.remote-build' { Publish-LabFunction $config $zip }
     }
-    Sync-LabMcpConnection $config
-    $toolboxValues = Sync-SupportToolbox $config
-    Test-Lab5Runtime $config $records
+    Invoke-ProvisioningStage 'lab5.mcp-connection' { Sync-LabMcpConnection $config }
+    $toolboxValues = Invoke-ProvisioningStage 'lab5.toolbox' { Sync-SupportToolbox $config }
+    Invoke-ProvisioningStage 'lab5.runtime-check' { Test-Lab5Runtime $config $records }
     $null = Update-AzTag -ResourceId $config.SUPPORT_CALLS_FUNCTION_APP_RESOURCE_ID `
         -Tag @{ 'bootcamp-package-sha256' = $hash } -Operation Merge
 
@@ -474,9 +480,9 @@ try {
     if (-not (Test-AgentDefinition $support.definition $agent.definition) -or $support.status -ne 'active') {
         throw 'Published support-agent definition differs.'
     }
-    $copilot = Deploy-Copilot $config
-    $hostedValues = Deploy-HostedCopilot $config
-    $evaluationValues = Sync-Lab5Evaluations $config
+    $copilot = Invoke-ProvisioningStage 'lab5.copilot.skills-and-deploy' { Deploy-Copilot $config }
+    $hostedValues = Invoke-ProvisioningStage 'lab5.hosted.remote-build-and-deploy' { Deploy-HostedCopilot $config }
+    $evaluationValues = Invoke-ProvisioningStage 'lab5.evaluation-rules' { Sync-Lab5Evaluations $config }
     $result = @{
         Lab5ProjectEndpoint = $Outputs.Lab5ProjectEndpoint
         Lab5SupportAgentName = 'lab5-support-agent'; Lab5SupportAgentVersion = [string]$support.version

@@ -55,12 +55,17 @@ Describe 'Lab 4 baseline provisioning reruns' {
         $global:Lab4VersionStatuses['https://dev.services.ai.azure.com'].Enqueue('active')
         $global:Lab4VersionStatuses['https://prod.services.ai.azure.com'].Enqueue('active')
 
-        $values = & $script:ProvisionLab4 -Outputs $script:Outputs -SubscriptionId 'sub' -ResourceGroupName 'rg'
+        $values = & $script:ProvisionLab4 -Outputs $script:Outputs -SubscriptionId 'sub' -ResourceGroupName 'rg' `
+            -InformationVariable timing
 
         $values.Lab4DevProjectEndpoint | Should -Be $script:Outputs.Lab4DevProjectEndpoint
         $values.Lab4DevBaselineVersion | Should -Be '1'
         $values.Lab4ProdProjectEndpoint | Should -Be $script:Outputs.Lab4ProdProjectEndpoint
         $values.Lab4ProdBaselineVersion | Should -Be '1'
+        $messages = ($timing | ForEach-Object { "$_" }) -join "`n"
+        $messages | Should -Match 'stage=lab4.dev event=complete scope=rg elapsed='
+        $messages | Should -Match 'stage=lab4.prod event=complete scope=rg elapsed='
+        $messages | Should -Match 'stage=lab4.demo-agent-dev.activation event=progress.*status=creating'
         $global:Lab4RequestUris | Should -Contain 'https://dev.services.ai.azure.com/agents/demo-agent-dev/versions/1?api-version=v1'
         Should -Invoke Start-Sleep -Times 1 -Exactly
     }

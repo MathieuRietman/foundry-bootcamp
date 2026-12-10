@@ -1,5 +1,6 @@
 BeforeAll {
     $script:Lab5Root = Join-Path $PSScriptRoot '..\..\labautomation\lab5'
+    . (Join-Path $script:Lab5Root '..\provisioning-http.ps1')
     Import-Module (Join-Path $script:Lab5Root 'Lab5Deployment.psm1')
     Import-Module (Join-Path $script:Lab5Root 'KnowledgeDeployment.psm1')
     Import-Module (Join-Path $script:Lab5Root 'McpDeployment.psm1')

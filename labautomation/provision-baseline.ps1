@@ -21,7 +21,9 @@ function Publish-BaselineBlob([byte[]]$Bytes, [int]$Part) {
         throw "Baseline CSV shard $Part exceeds the safe Azure Search Basic blob size."
     }
     $uri = "https://$StorageAccountName.blob.core.windows.net/$ContainerName/dataset-v1/part-$('{0:D3}' -f $Part).csv"
-    Publish-ProvisioningBlob $uri $Bytes 'text/csv; charset=utf-8'
+    Invoke-ProvisioningStage "baseline.upload.part-$('{0:D3}' -f $Part)" {
+        Publish-ProvisioningBlob $uri $Bytes 'text/csv; charset=utf-8'
+    }
 }
 
 $datasetPath = Join-Path $PSScriptRoot 'dataset\synthetic-it-support-tickets-v1.zip'
@@ -237,7 +239,7 @@ function Ensure-SearchResource([string]$Kind, $Definition) {
     return $created
 }
 
-$indexCreated = Ensure-SearchResource 'indexes' $index
+$indexCreated = Invoke-ProvisioningStage 'baseline.search-index' { Ensure-SearchResource 'indexes' $index }
 $countUri = "$SearchEndpoint/indexes('$indexName')/docs/`$count?api-version=$searchApiVersion"
 if (-not $indexCreated -and $null -eq (Get-SearchResource 'indexers' $indexerName)) {
     $countResponse = Invoke-ProvisioningRequest -Uri $countUri -Method Get -ResourceUrl $searchAudience
@@ -249,8 +251,8 @@ if (-not $indexCreated -and $null -eq (Get-SearchResource 'indexers' $indexerNam
         throw 'The baseline indexer is missing and the existing index is populated; it was not recreated to avoid overwriting participant work.'
     }
 }
-$null = Ensure-SearchResource 'datasources' $source
-$indexerCreated = Ensure-SearchResource 'indexers' $indexer
+$null = Invoke-ProvisioningStage 'baseline.search-datasource' { Ensure-SearchResource 'datasources' $source }
+$indexerCreated = Invoke-ProvisioningStage 'baseline.search-indexer' { Ensure-SearchResource 'indexers' $indexer }
 $statusUri = "$SearchEndpoint/indexers('$indexerName')/search.status?api-version=$searchApiVersion"
 $runUri = "$SearchEndpoint/indexers('$indexerName')/search.run?api-version=$searchApiVersion"
 $queryUri = "$SearchEndpoint/indexes('$indexName')/docs/search.post.search?api-version=$searchApiVersion"
@@ -272,6 +274,8 @@ $failureRetries = 0
 $lastStatus = 'not started'
 $lastCount = 0
 $lastDiagnostic = 'No indexer result has been reported.'
+$indexingTimer = [Diagnostics.Stopwatch]::StartNew()
+Write-ProvisioningTiming 'baseline.indexing' start -Detail 'Waiting for 100000 searchable tickets; polling every 20s.'
 for ($poll = 0; $poll -lt 180; $poll++) {
     $statusResponse = Invoke-ProvisioningRequest -Uri $statusUri -Method Get -ResourceUrl $searchAudience
     $status = $statusResponse.Content | ConvertFrom-Json -AsHashtable
@@ -296,6 +300,8 @@ for ($poll = 0; $poll -lt 180; $poll++) {
                 $found = $queryResponse.Content | ConvertFrom-Json -AsHashtable
                 if (@($found.value).Count -eq 1 -and $found.value[0].ticket_id -eq 'TCKT_000001' -and
                     $found.value[0].initial_message -like '*password is incorrect*') {
+                    Write-ProvisioningTiming 'baseline.indexing' complete -ElapsedSeconds $indexingTimer.Elapsed.TotalSeconds `
+                        -Detail "documents=$lastCount query-check=passed"
                     return $indexName
                 }
             } elseif (-not $indexerCreated) {
@@ -329,6 +335,11 @@ for ($poll = 0; $poll -lt 180; $poll++) {
                 $null = Invoke-ProvisioningRequest -Uri $runUri -Method Post -ResourceUrl $searchAudience -AcceptStatus 409
             }
         }
+    }
+    if ($poll % 3 -eq 0) {
+        $processed = if ($null -ne $lastResult) { $lastResult['itemsProcessed'] } else { 'unknown' }
+        Write-ProvisioningTiming 'baseline.indexing' progress -ElapsedSeconds $indexingTimer.Elapsed.TotalSeconds `
+            -Detail "poll=$($poll + 1) status=$lastStatus items-processed=$processed last-verified-documents=$lastCount next-poll=20s"
     }
     Start-Sleep -Seconds 20
 }

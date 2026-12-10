@@ -2,6 +2,37 @@ $existingSessions = Get-Variable -Name ProvisioningSessions -ErrorAction Silentl
 $script:ProvisioningSessions = if ($existingSessions) { $existingSessions.Value } else { @{} }
 Remove-Variable existingSessions
 
+function Write-ProvisioningTiming {
+    param(
+        [string]$Stage,
+        [ValidateSet('start', 'complete', 'failed', 'progress')]
+        [string]$Event,
+        [double]$ElapsedSeconds = -1,
+        [string]$Detail = ''
+    )
+    if ($env:BOOTCAMP_PROVISIONING_TIMING -ieq 'false') { return }
+    $scope = Get-Variable -Name ResourceGroupName -ValueOnly -ErrorAction SilentlyContinue
+    $message = "[timing] $([DateTime]::UtcNow.ToString('o')) stage=$Stage event=$Event"
+    if ($scope) { $message += " scope=$scope" }
+    if ($ElapsedSeconds -ge 0) {
+        $message += " elapsed=$($ElapsedSeconds.ToString('F1', [Globalization.CultureInfo]::InvariantCulture))s"
+    }
+    if ($Detail) { $message += " $Detail" }
+    Write-Information -MessageData $message -InformationAction Continue
+}
+
+function Invoke-ProvisioningStage([string]$Name, [scriptblock]$Action) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $event = 'failed'
+    Write-ProvisioningTiming $Name start
+    try {
+        & $Action
+        $event = 'complete'
+    } finally {
+        Write-ProvisioningTiming $Name $event -ElapsedSeconds $timer.Elapsed.TotalSeconds
+    }
+}
+
 function Get-ProvisioningSession([string]$Uri, [string]$ResourceUrl) {
     if ($PSVersionTable.PSVersion -lt [version]'7.4') {
         throw 'Provisioning HTTP connection reuse requires PowerShell 7.4 or later.'

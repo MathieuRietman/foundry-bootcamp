@@ -58,12 +58,23 @@ function Get-Lab4Baseline([string]$Endpoint, [string]$AgentName) {
 
 function Wait-Lab4Version([string]$Endpoint, [string]$AgentName, [string]$Version) {
     $deadline = (Get-Date).AddMinutes(15)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $poll = 0
+    Write-ProvisioningTiming "lab4.$AgentName.activation" start
     do {
         $saved = Invoke-Lab4Request "$Endpoint/agents/$AgentName/versions/$Version`?api-version=v1"
         $status = if ($saved -and $saved.ContainsKey('status')) { [string]$saved.status } else { '' }
-        if ($status -eq 'active') { return $saved }
+        if ($status -eq 'active') {
+            Write-ProvisioningTiming "lab4.$AgentName.activation" complete -ElapsedSeconds $timer.Elapsed.TotalSeconds
+            return $saved
+        }
         if ($status -match '^(failed|deleted)$') { throw "Hosted agent '$AgentName' version $Version is $status." }
         if ((Get-Date) -ge $deadline) { throw "Hosted agent '$AgentName' version $Version did not become active." }
+        if ($poll % 4 -eq 0) {
+            Write-ProvisioningTiming "lab4.$AgentName.activation" progress -ElapsedSeconds $timer.Elapsed.TotalSeconds `
+                -Detail "status=$status version=$Version next-poll=15s"
+        }
+        $poll++
         Start-Sleep -Seconds 15
     } while ($true)
 }
@@ -111,7 +122,9 @@ function Deploy-Lab4Baseline([hashtable]$Environment) {
         }).GetEnumerator()) {
             $null = Invoke-Lab4Cli azd @('env', 'set', $entry.Key, [string]$entry.Value, '-e', $azdEnvironment)
         }
-        $null = Invoke-Lab4Cli azd @('deploy', 'demo-agent', '--no-prompt', '-e', $azdEnvironment)
+        $null = Invoke-ProvisioningStage "lab4.$($Environment.Name).azd-deploy" {
+            Invoke-Lab4Cli azd @('deploy', 'demo-agent', '--no-prompt', '-e', $azdEnvironment)
+        }
         $baseline = Get-Lab4Baseline $Environment.Endpoint $Environment.AgentName
         if (-not $baseline) { throw "azd deploy did not create hosted agent '$($Environment.AgentName)'." }
         $null = Wait-Lab4Version $Environment.Endpoint $Environment.AgentName ([string]$baseline.version)
@@ -152,6 +165,6 @@ foreach ($name in 'dev', 'prod') {
     $values["${prefix}ProjectEndpoint"] = $environment.Endpoint
     $values["${prefix}ProjectResourceId"] = $environment.ResourceId
     $values["${prefix}AgentName"] = $environment.AgentName
-    $values["${prefix}BaselineVersion"] = Deploy-Lab4Baseline $environment
+    $values["${prefix}BaselineVersion"] = Invoke-ProvisioningStage "lab4.$name" { Deploy-Lab4Baseline $environment }
 }
 return @{} + $values

@@ -809,6 +809,42 @@ the MicroHack validation deployment; trace ingestion remains unverified.
 
 ## Provisioning HTTP connections and retries
 
+### Stage timing (enabled by default)
+
+Every new deployment emits local `[timing]` information-stream messages with
+UTC timestamps, stage names, resource group (when available), start/complete/
+failed events and elapsed seconds. After Bicep, the hook runs **baseline upload
+and indexing -> articles -> Lab 3 evaluations -> Lab 4 -> Lab 5** in order.
+Containers are created during Bicep, so an empty Lab 5 container does not imply
+an idle deployment while earlier labs are being prepared.
+
+Logs cover azd tool bootstrap, the shared Bicep deployment, each baseline shard,
+Search resource setup, indexing progress
+approximately every minute (including indexed item counts when reported),
+Lab 3 file uploads/readbacks and vector ingestion, Lab 4 dev/prod deployments
+and activation progress, and Lab 5 knowledge,
+Function remote build, MCP/toolbox, skills/Copilot, hosted build and evaluation
+setup. The optional Lab 6 AI-platform hook has a separate elapsed-time stage;
+Labs 1, 2 and 6 project/model infrastructure belongs to the shared Bicep stage,
+not independent lab deployments. Progress cadence excludes time inside HTTP
+requests/retries. These
+messages don't publish extra credential objects or log credential values,
+tokens, file contents or request/response bodies, and send nothing to an
+external telemetry service. They don't change polling delays or retry policy.
+
+To disable timing for a deployment, set this in the provisioner job environment:
+
+```powershell
+$env:BOOTCAMP_PROVISIONING_TIMING = 'false'
+```
+
+Leave it unset (the default) to diagnose the next deployment. HTTP backoff is
+separate: it runs only after a retryable failure, never between successful
+requests. Search and vector-ingestion polling also have their own waits; timing
+messages distinguish those from HTTP retry warnings.
+
+### Connection pooling and retries
+
 The shared `provisioning-http.ps1` helper requires **PowerShell 7.4+** for
 persistent `WebRequestSession` connections. Pools are private to the participant
 job and keyed by scheme, host, port and token audience, not URL path. Child
